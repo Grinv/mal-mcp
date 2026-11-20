@@ -12,6 +12,13 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Build with tsdown instead of tsup.
 - Bump `@modelcontextprotocol/server` to 2.4.0.
 - Accept `score` up to 10 in `search_anime`/`search_manga` (was 9.99), matching Tenrai's current limit.
+- `hidden_gems` asks Tenrai for highly-rated, little-known titles directly instead of sifting the all-time top 25.
+- `recommend_similar` fetches the picks' scores and genres in one `search_anime` call instead of one `get_anime` per pick.
+
+### Added
+
+- Add `min_score`/`max_score` and `min_members`/`max_members` to `get_top_anime`/`get_top_manga`.
+- Add `ids` to `search_anime`/`search_manga`, to fetch several known titles in one call.
 
 ## [0.11.0] - 2026-10-22
 

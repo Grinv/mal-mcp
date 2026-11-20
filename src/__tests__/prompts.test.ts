@@ -12,6 +12,7 @@ test("recommend_similar prompt embeds the title and tool guidance", async (t) =>
   const text = promptText(res);
   assert.match(text, /Naruto/);
   assert.match(text, /get_anime_recommendations/);
+  assert.match(text, /search_anime call with `ids`/);
 });
 
 test("seasonal_overview prompt names the season when provided", async (t) => {
@@ -31,10 +32,10 @@ test("hidden_gems prompt names the right top tool per kind", async (t) => {
   const { client, close } = await connectServer();
   t.after(close);
   const anime = await client.getPrompt({ name: "hidden_gems", arguments: {} });
-  assert.match(promptText(anime), /get_top_anime/);
+  assert.match(promptText(anime), /get_top_anime with min_score=8, max_members=100000/);
 
   const manga = await client.getPrompt({ name: "hidden_gems", arguments: { kind: "manga" } });
-  assert.match(promptText(manga), /get_top_manga/);
+  assert.match(promptText(manga), /get_top_manga with min_score=8, max_members=20000/);
 });
 
 test("the server lists all prompts", async (t) => {

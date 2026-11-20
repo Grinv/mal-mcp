@@ -70,6 +70,7 @@ interface AnimeMangaSearchParamsBase extends SearchParamsBase {
   score?: number;
   min_score?: number;
   max_score?: number;
+  ids?: string;
   start_date?: string;
   end_date?: string;
   unapproved?: TriState;
@@ -91,6 +92,10 @@ export interface MangaSearchParams extends AnimeMangaSearchParamsBase {
 }
 
 interface TopParamsBase {
+  min_score?: number;
+  max_score?: number;
+  min_members?: number;
+  max_members?: number;
   sfw?: boolean;
   sfw_strict?: boolean;
   limit?: number;

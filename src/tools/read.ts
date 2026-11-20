@@ -143,6 +143,29 @@ const ratingFilter = z
   );
 const minScore = z.number().min(0).max(10).describe("Minimum average MAL score (inclusive), 0-10.");
 const maxScore = z.number().min(1).max(10).describe("Maximum average MAL score (inclusive), 1-10.");
+const minMembers = z
+  .int()
+  .min(0)
+  .describe("Minimum member count (MAL users with the entry on their list), inclusive.");
+const maxMembers = z
+  .int()
+  .min(0)
+  .describe(
+    "Maximum member count (MAL users with the entry on their list), inclusive — a low cap " +
+      "surfaces lesser-known entries.",
+  );
+/** get_top_anime/get_top_manga's score and popularity bounds; Tenrai-only (see each description). */
+const topRangeParams = {
+  min_score: minScore.optional(),
+  max_score: maxScore.optional(),
+  min_members: minMembers.optional(),
+  max_members: maxMembers.optional(),
+};
+const searchIds = (kind: string) =>
+  commaIds.describe(
+    `Comma-separated MAL ${kind} IDs to restrict to (max 25), e.g. '1,5114' — fetches the ` +
+      "summaries (score, genres, …) of several known mal_ids in one call.",
+  );
 const letterFilter = z
   .string()
   .length(1)
@@ -266,7 +289,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
         "anything shorter, so a filter-only or 1-2 character search has no fallback), " +
         "transparently retries via the official API, which " +
         "ignores every filter except `q`/`sfw`/`limit`/`page` (`type`/`status`/`genres`/`genres_exclude`/" +
-        "`rating`/`score`/`min_score`/`max_score`/`letter`/`producers`/`start_date`/`end_date`/" +
+        "`rating`/`score`/`min_score`/`max_score`/`ids`/`letter`/`producers`/`start_date`/`end_date`/" +
         "`unapproved`/`order_by`/`sort` are silently dropped), " +
         `always returns empty ${gapList(ANIME_LIST_FALLBACK_GAPS)} (no official-API ` +
         "equivalent for any of these), and — for a query with no real title match — comes back with a page of " +
@@ -300,6 +323,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
             .optional(),
           min_score: minScore.optional(),
           max_score: maxScore.optional(),
+          ids: searchIds("anime").optional(),
           producers: commaIds
             .describe(
               "Comma-separated MAL producer/studio IDs to restrict to (max 25). Look up IDs with get_producers.",
@@ -330,7 +354,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
         "anything shorter, so a filter-only or 1-2 character search has no fallback), " +
         "transparently retries via the official API, which " +
         "ignores every filter except `q`/`sfw`/`limit`/`page` (`type`/`status`/`genres`/`genres_exclude`/" +
-        "`score`/`min_score`/`max_score`/`letter`/`magazines`/`start_date`/`end_date`/" +
+        "`score`/`min_score`/`max_score`/`ids`/`letter`/`magazines`/`start_date`/`end_date`/" +
         "`unapproved`/`order_by`/`sort` are silently dropped), " +
         `always returns empty ${gapList(MANGA_LIST_FALLBACK_GAPS)} (no official-API equivalent), and — for` +
         " a query with no real title match — comes back with a page of " +
@@ -363,6 +387,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
             .optional(),
           min_score: minScore.optional(),
           max_score: maxScore.optional(),
+          ids: searchIds("manga").optional(),
           magazines: commaIds
             .describe(
               "Comma-separated MAL magazine IDs to restrict to (max 25). Look up IDs with get_magazines.",
@@ -617,7 +642,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
         "ranking instead of `type` + `filter`: `filter` wins over `type`; a `type` with no " +
         "official ranking (ona, music, cm, pv, tv_special) or more than one `type` is dropped, " +
         "and with nothing usable left the all-time ranking is returned; " +
-        `\`rating\` is ignored entirely, ` +
+        "`rating`, `min_score`/`max_score` and `min_members`/`max_members` are ignored entirely, " +
         `${gapList(ANIME_LIST_FALLBACK_GAPS)} come back ` +
         "empty, and `sfw_strict` degrades to the same filtering as `sfw` (the official API can't " +
         "separate adult-rated from Ecchi-tagged-but-safely-rated).",
@@ -625,6 +650,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
         type: z.array(animeType).min(1).describe("Restrict to one or more media types.").optional(),
         filter: z.enum(ANIME_TOP_FILTERS).describe("Special ranking filter.").optional(),
         rating: ratingFilter.optional(),
+        ...topRangeParams,
         ...sfwParams,
         limit: limit.optional(),
         page: page.optional(),
@@ -644,6 +670,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
         "ranking and is dropped, bypopularity/favorite win over `type`, a single `type` maps " +
         "to its closest official ranking (novel and lightnovel share one), more than one `type` " +
         "is dropped, and with nothing usable left the all-time ranking is returned; " +
+        "`min_score`/`max_score` and `min_members`/`max_members` are ignored entirely, " +
         `${gapList(MANGA_LIST_FALLBACK_GAPS)} come back ` +
         "empty, and `sfw_strict` degrades to the same filtering as `sfw` (the official API can't " +
         "separate adult-rated from Ecchi-tagged-but-safely-rated).",
@@ -654,6 +681,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
           .describe("Restrict to one or more publication types.")
           .optional(),
         filter: z.enum(MANGA_TOP_FILTERS).describe("Special ranking filter.").optional(),
+        ...topRangeParams,
         ...sfwParams,
         limit: limit.optional(),
         page: page.optional(),

@@ -117,7 +117,7 @@ test("searchAnime sends type/rating as comma-joined query params, not repeated k
   assert.match(url, /rating=pg13%2Cr17/);
 });
 
-test("searchAnime forwards genres_exclude/producers/min_score/max_score/letter/start_date/end_date/unapproved", async (t) => {
+test("searchAnime forwards genres_exclude/producers/min_score/max_score/ids/letter/start_date/end_date/unapproved", async (t) => {
   const mock = mockFetch(() => jsonResponse({ data: [] }));
   installFetch(t, mock);
   await tenrai().searchAnime({
@@ -126,6 +126,7 @@ test("searchAnime forwards genres_exclude/producers/min_score/max_score/letter/s
     producers: "1",
     min_score: 7,
     max_score: 9,
+    ids: "1,5114",
     letter: "a",
     start_date: "2020-01-01",
     end_date: "2020-12-31",
@@ -133,6 +134,7 @@ test("searchAnime forwards genres_exclude/producers/min_score/max_score/letter/s
   });
   const url = mock.calls[0]!.url;
   assert.match(url, /genres_exclude=9%2C49/);
+  assert.match(url, /ids=1%2C5114/);
   assert.match(url, /producers=1/);
   assert.match(url, /min_score=7/);
   assert.match(url, /max_score=9/);
@@ -149,6 +151,16 @@ test("getTopAnime sends type/rating as comma-joined query params", async (t) => 
   const url = mock.calls[0]!.url;
   assert.match(url, /type=tv%2Cova/);
   assert.match(url, /rating=g/);
+});
+
+test("getTopManga forwards the score and members bounds", async (t) => {
+  const mock = mockFetch(() => jsonResponse({ data: [] }));
+  installFetch(t, mock);
+  await tenrai().getTopManga({ min_score: 8, max_score: 9.5, min_members: 10, max_members: 20000 });
+  const url = mock.calls[0]!.url;
+  for (const p of ["min_score=8", "max_score=9.5", "min_members=10", "max_members=20000"]) {
+    assert.match(url, new RegExp(p));
+  }
 });
 
 test("getSeason forwards filter/rating/unapproved/continuing/kids/order_by/sort", async (t) => {

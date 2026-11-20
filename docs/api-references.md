@@ -132,7 +132,7 @@ json.load(open('notes/tenrai-openapi-spec.json'))..."`) instead of re-fetching
       `/recommendations/anime`. `read.ts` has one `limit` constant (1-100).
     - Routes with **no `limit` at all**, where any cap has to be applied client-side:
       `/{anime|manga}/{id}/reviews` (fixed 20 per page — `get_*_reviews` caps its own `limit`
-      at 20 and returns Tenrai's `page` info for that 20-review page), `/anime/{id}/episodes` (100 per page), `/anime/{id}/news` (30 per page),
+      at 20 and returns Tenrai's `page` info for that 20-review page), `/anime/{id}/episodes` (100 per page), `/anime/{id}/news` (30 per page; Tenrai 1.0.44 added `limit`, not exposed yet),
       `/{anime|manga}/{id}/recommendations` (all entries, unpaginated — 166 for id 1),
       `/{anime|manga}/{id}/characters` (no language filter either: `language=Japanese` is
       ignored), `/people/{id}/full` and `/people/{id}/voices` (the latter ignores `limit`/`page`,

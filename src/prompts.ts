@@ -59,9 +59,9 @@ export function registerPrompts(server: McpServer, tenrai: TenraiClient): void {
             text: title
               ? `Recommend anime similar to "${title}".\n` +
                 "Steps: call search_anime to resolve its mal_id, then get_anime_recommendations, " +
-                "then get_anime for each of the top picks to get its score and genres " +
-                "(get_anime_recommendations doesn't include them). Present 5-8 recommendations " +
-                "with a one-line reason each, noting score and genres."
+                "then one search_anime call with `ids` set to the top picks' mal_ids to get their " +
+                "scores and genres (get_anime_recommendations doesn't include them). Present 5-8 " +
+                "recommendations with a one-line reason each, noting score and genres."
               : "Ask me which anime I'm basing recommendations on before doing anything else — " +
                 "I didn't say which one.",
           },
@@ -140,6 +140,9 @@ export function registerPrompts(server: McpServer, tenrai: TenraiClient): void {
     ({ kind }) => {
       const which = kind ?? "anime";
       const topTool = which === "anime" ? "get_top_anime" : "get_top_manga";
+      // Manga audiences are far smaller: the most popular manga has under a million members, so
+      // the same cap would let well-known titles through.
+      const maxMembers = which === "anime" ? 100000 : 20000;
       return {
         messages: [
           {
@@ -148,10 +151,11 @@ export function registerPrompts(server: McpServer, tenrai: TenraiClient): void {
               type: "text",
               text:
                 `Find hidden-gem ${which}: high score but not widely known.\n` +
-                `Call ${topTool} with no filter (default all-time ranking) and limit=25, then pick the ` +
-                "entries whose score is high but whose popularity rank / members count is much worse " +
-                "than their score rank would suggest — those are the underseen ones. Present 5-8 picks " +
-                "with title, score, and a one-line reason each noting why it's underrated.",
+                `Call ${topTool} with min_score=8, max_members=${maxMembers} and limit=25: highly ` +
+                "rated entries that few users have on their list. If the results are well-known titles " +
+                "anyway (those bounds were ignored), pick the ones whose members count is much lower than " +
+                "their score rank would suggest. Present 5-8 picks with title, score, members and a " +
+                "one-line reason each noting why it's underrated.",
             },
           },
         ],
