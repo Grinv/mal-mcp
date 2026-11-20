@@ -293,7 +293,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
           score: z
             .number()
             .min(1)
-            .max(9.99)
+            .max(10)
             .describe(
               "Restrict to entries with exactly this average score (rarely useful — prefer min_score/max_score for a range).",
             )
@@ -356,7 +356,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
           score: z
             .number()
             .min(1)
-            .max(9.99)
+            .max(10)
             .describe(
               "Restrict to entries with exactly this average score (rarely useful — prefer min_score/max_score for a range).",
             )
