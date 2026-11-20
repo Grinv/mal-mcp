@@ -23,6 +23,11 @@ describe("jsonResult", () => {
     assert.deepEqual(r.structuredContent, { a: 1 });
     assert.match(r.content[0]!.text, /"a":1/); // compact, no pretty-print whitespace
   });
+
+  test("sends an unset field as absent, not as a key holding undefined", () => {
+    const r = jsonResult({ a: 1, b: undefined });
+    assert.ok(!("b" in r.structuredContent!));
+  });
 });
 
 describe("toProblem: ApiError", () => {

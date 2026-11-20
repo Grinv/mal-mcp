@@ -81,3 +81,10 @@ test("the client cancelling a call aborts the handler's call signal", async () =
   await assert.rejects(call);
   assert.equal(await aborted, true);
 });
+
+test("a result its outputSchema rejects is this server's bug: internal, not an upstream error", async () => {
+  const client = await connect(async () => ({ n: "1" }));
+  const r = await client.callTool({ name: "t", arguments: {} });
+  assert.equal(r.isError, true);
+  assert.match((r.content as { text: string }[])[0]!.text, /Internal error in mal-mcp/);
+});

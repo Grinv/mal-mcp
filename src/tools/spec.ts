@@ -62,7 +62,15 @@ export function registerTools(
           const data = await callSignal.run(ctx.mcpReq.signal, () =>
             callNotes.run(notes, () => tool.handler(args)),
           );
-          return jsonResult(data, notes);
+          // Every upstream value was checked where it came in (lib/http.ts), so data that fails
+          // here was built wrong by this server: thrown, so it reports as internal with a stack.
+          const checked = tool.outputSchema.safeParse(data);
+          if (!checked.success) {
+            throw new Error(`${tool.name} built a result its outputSchema rejects`, {
+              cause: checked.error,
+            });
+          }
+          return jsonResult(checked.data, notes);
         }, logger),
     );
   }

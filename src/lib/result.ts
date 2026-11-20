@@ -24,9 +24,13 @@ export interface ToolResult {
  * `notes` (lib/notes.ts) says how the data is degraded. The model must learn it, and it doesn't
  * read `_meta`, so it goes in the data itself as `notice` (in structuredContent and so in the
  * text mirror; registerTools adds the field to every outputSchema), with a typed copy in `_meta`
- * for the client application. */
+ * for the client application.
+ *
+ * The data goes out in its wire form, JSON round-tripped once here, so an absent field is absent
+ * in `structuredContent` too, not a key holding `undefined`: a shaper just leaves it unset. */
 export function jsonResult(structured: Record<string, unknown>, notes: CallNotes = {}): ToolResult {
-  const data = hasNotes(notes) ? { ...structured, notice: noticeText(notes) } : structured;
+  const wire = JSON.parse(JSON.stringify(structured)) as Record<string, unknown>;
+  const data = hasNotes(notes) ? { ...wire, notice: noticeText(notes) } : wire;
   return {
     content: [{ type: "text", text: JSON.stringify(data) }],
     structuredContent: data,
