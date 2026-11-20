@@ -491,6 +491,40 @@ test("a 5xx during refresh does not discard the stored refresh token", async (t)
   }
 });
 
+// A 200 that isn't a token (a CDN or maintenance page, a body with no access_token) is an
+// outage, not MAL's verdict on the token: discarding the refresh token there would log the user
+// out over a blip. Only MAL's 400/401 on the token endpoint is a rejection.
+test("an unreadable token response during refresh does not discard the stored refresh token", async (t) => {
+  for (const [label, body] of [
+    ["an HTML page", new Response("<html>maintenance</html>", { status: 200 })],
+    ["no access_token", jsonResponse({ token_type: "Bearer" })],
+  ] as const) {
+    const storePath = tempStorePath("refresh-unreadable");
+    rmSync(storePath, { force: true });
+    const config = loadConfig({
+      MAL_ACCESS_TOKEN: "old",
+      MAL_CLIENT_ID: "id",
+      MAL_REFRESH_TOKEN: "still-good",
+    });
+    const store = new TokenStore(storePath, silentLogger());
+    store.save({ accessToken: "old", refreshToken: "still-good", expiresAt: 0 });
+    const mock = mockFetch((url) =>
+      url.includes("/oauth2/token")
+        ? body.clone()
+        : jsonResponse({ error: "unauthorized" }, { status: 401 }),
+    );
+    installFetch(t, mock);
+    try {
+      const client = new MalClient(config, silentLogger(), store);
+      await assert.rejects(() => client.getMyUserInfo());
+      const persisted = JSON.parse(readFileSync(storePath, "utf8")) as TokenState;
+      assert.equal(persisted.refreshToken, "still-good", label);
+    } finally {
+      rmSync(storePath, { force: true });
+    }
+  }
+});
+
 describe("token store shared by several server processes", () => {
   // Each MCP client runs its own server process, and they all share one token file. MAL rotates
   // the refresh token on every use, so a process still holding the old one is holding a dead one.

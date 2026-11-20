@@ -218,10 +218,12 @@ export class MalAuthManager {
       // MAL answers an expired or revoked refresh token with 400, which classifies as
       // `bad_request` and reaches the agent as "The request was rejected as invalid" — no hint
       // that re-authorizing is the fix. Restate it as `unauthorized` so result.ts's existing
-      // login_mal guidance applies. Only for a genuine rejection: a 5xx or a dropped connection
-      // says nothing about the token, and discarding it there would log the user out over a
-      // blip.
-      if (err instanceof ApiError && !err.retryable) {
+      // login_mal guidance applies. Only for MAL's own verdict on the token (400 invalid_grant,
+      // 401): an outage — a 5xx, a dropped connection, or a 200 whose body isn't a token (a CDN
+      // page, no access_token) — says nothing about the token, and discarding it there would
+      // log the user out over a blip. "Not retryable" is not that test: bad_response isn't
+      // retryable either.
+      if (err instanceof ApiError && (err.code === "bad_request" || err.code === "unauthorized")) {
         // MAL rotates the refresh token on every use, so another process that spent this same
         // token a moment earlier makes ours fail. If it saved the new pair, carry on with that;
         // wiping the store here would log that other process out as well.
