@@ -28,6 +28,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Fall back to the official MAL API (or a recent cached copy) when Tenrai's data no longer matches its expected shape, instead of reporting an internal error.
 - Stop serving a cached anime, manga, character, person or other entry after Tenrai answered that it no longer exists (or that the request was invalid): an old copy now stands in only while Tenrai can't answer, and for at most a day past its expiry.
 
 ## [0.11.0] - 2026-10-22

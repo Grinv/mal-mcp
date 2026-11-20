@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { z } from "zod";
 import {
   withFallback,
   currentSeason,
@@ -268,4 +269,15 @@ test("withFallback notes when the fallback served the response, and only then", 
     ),
   );
   assert.deepEqual(primary, {});
+});
+
+test("withFallback falls back when Tenrai's data fails its shaper's schema", async () => {
+  const out = await withFallback(
+    fakeLogger(),
+    fakeFallback(),
+    "anime details",
+    async () => z.strictObject({ score: z.number() }).parse({ score: "8.75" }),
+    async () => ({ results: ["official"] }),
+  );
+  assert.deepEqual(out, { results: ["official"] });
 });

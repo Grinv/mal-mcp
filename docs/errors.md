@@ -109,8 +109,8 @@ carries its reason when it sent one. Also used for a login step out of order
 ## bad_response
 
 The upstream answered with a success status but a body that can't be used:
-invalid JSON (e.g. a CDN or maintenance page), no data at all, or a
-MyAnimeList response that doesn't match its expected shape. A complete reply
+invalid JSON (e.g. a CDN or maintenance page), no data at all, or data that
+doesn't match its expected shape (e.g. Tenrai changed a field's type). A complete reply
 like that won't change on an immediate retry, so `retryable` is false, but the
 API itself wasn't reached, so it counts as an outage (see above). The full
 diagnostics are in the server log (stderr).

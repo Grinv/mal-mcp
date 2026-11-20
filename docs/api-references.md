@@ -10,13 +10,13 @@ JavaScript, so a plain HTTP fetch returns only the title — open them in a brow
 - **API reference** — <https://tenrai.org/documentation> (interactive Scalar
   docs); a machine-readable summary lives at <https://api.tenrai.org/llms.txt>.
   The full OpenAPI 3.0.3 spec is served at
-  <https://api.tenrai.org/documentation/openapi.json> (v1.0.24, 101 paths as of 2026-10-21);
+  <https://api.tenrai.org/documentation/openapi.json> (v1.0.44, 104 paths as of 2026-11-20);
   a copy is cached locally at `notes/tenrai-openapi-spec.json` (gitignored, not
   committed — see `notes/tenrai-reliability.md` for the same local-notes
   convention) for fast programmatic lookup (e.g. `python3 -c "import json;
 json.load(open('notes/tenrai-openapi-spec.json'))..."`) instead of re-fetching
   the JS-rendered docs page every time. It's a point-in-time snapshot (the local copy
-  was fetched 2026-07-30 at v1.0.19 — re-download it from the URL above) — Tenrai describes `/v1` as an interim design with a `/v2` planned,
+  was refreshed 2026-11-20 at v1.0.44 — re-download it from the URL above) — Tenrai describes `/v1` as an interim design with a `/v2` planned,
   so re-fetch and refresh this file before trusting it against a claim it
   doesn't already back up in this doc.
   - **Rate limiting:** 4 requests/second **and** 120 requests/minute for

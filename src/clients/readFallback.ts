@@ -5,7 +5,7 @@
 // itself a beta service (per its own docs) that can have its own outages independent of MAL's —
 // this fallback tier is defense-in-depth against that, not against any one upstream's specific
 // failure mode.
-import { ApiError, isOutage } from "../lib/errors.ts";
+import { ApiError, asApiError, isOutage } from "../lib/errors.ts";
 import type { Logger } from "../lib/logger.ts";
 import { note } from "../lib/notes.ts";
 
@@ -79,20 +79,21 @@ export async function withFallback(
   try {
     return await primary();
   } catch (err) {
-    if (!isOutage(err)) throw err;
+    const upstream = asApiError(err);
+    if (!upstream || !isOutage(upstream)) throw err;
     if (!fallback?.hasClientId()) {
       // No fallback available for this outage — attach the fact; result.ts owns the sentence.
       throw new ApiError({
-        code: err.code,
-        status: err.status,
-        retryable: err.retryable,
-        message: err.message,
-        upstreamReason: err.upstreamReason,
-        cause: err,
+        code: upstream.code,
+        status: upstream.status,
+        retryable: upstream.retryable,
+        message: upstream.message,
+        upstreamReason: upstream.upstreamReason,
+        cause: upstream,
         hint: "client_id_would_help",
       });
     }
-    logger.warn(`Tenrai ${label} failed (${err.code}); falling back to the official MAL API`);
+    logger.warn(`Tenrai ${label} failed (${upstream.code}); falling back to the official MAL API`);
     try {
       const result = await fallbackCall();
       note({ fallback: true });
@@ -106,18 +107,18 @@ export async function withFallback(
       const detail = fallbackErr instanceof ApiError ? fallbackErr.code : "non-ApiError";
       logger.warn(
         `Official MAL API fallback for ${label} also failed (${detail}); ` +
-          `rethrowing the original Tenrai ${err.code}`,
+          `rethrowing the original Tenrai ${upstream.code}`,
         fallbackErr,
       );
       throw new ApiError({
-        code: err.code,
-        status: err.status,
-        retryable: err.retryable,
+        code: upstream.code,
+        status: upstream.status,
+        retryable: upstream.retryable,
         // The code stays the caller's contract; the hint tells the agent not to read the silence
         // as "the official API was fine".
-        message: `${err.message} (the official MAL API fallback also failed)`,
-        upstreamReason: err.upstreamReason,
-        cause: err,
+        message: `${upstream.message} (the official MAL API fallback also failed)`,
+        upstreamReason: upstream.upstreamReason,
+        cause: upstream,
         hint: "fallback_also_failed",
       });
     }

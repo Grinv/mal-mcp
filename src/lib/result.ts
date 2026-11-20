@@ -2,7 +2,7 @@
 // failures become { isError: true } results (never thrown) so the agent
 // receives an actionable message instead of a protocol error.
 import { inspect } from "node:util";
-import { ApiError, redact, ToolError, type ApiErrorCode, type ApiErrorHint } from "./errors.ts";
+import { asApiError, redact, ToolError, type ApiErrorCode, type ApiErrorHint } from "./errors.ts";
 import type { Logger } from "./logger.ts";
 import { hasNotes, type CallNotes } from "./notes.ts";
 import { META_PREFIX, REPO_URL } from "../version.ts";
@@ -160,28 +160,29 @@ const HINT_TEXT: Record<ApiErrorHint, string> = {
  */
 export function toProblem(err: unknown, logger: Logger): Problem {
   if (err instanceof ToolError) return ownProblem(err.code, err.message);
-  if (err instanceof ApiError) {
-    const { title, advice } = PROBLEMS[err.code];
+  const api = asApiError(err);
+  if (api) {
+    const { title, advice } = PROBLEMS[api.code];
     // Nothing else carries these failures' diagnostics (e.g. which field of a MAL response
     // failed its schema) now that `message` stays out of the text.
-    if (err.code === "unknown" || err.code === "bad_response") {
-      logger.warn(`${err.code} from upstream: ${err.message}`);
+    if (api.code === "unknown" || api.code === "bad_response") {
+      logger.warn(`${api.code} from upstream: ${api.message}`);
     }
-    const status = err.status ? ` (${err.status})` : "";
+    const status = api.status ? ` (${api.status})` : "";
     return {
-      type: TYPE_BASE + err.code,
+      type: TYPE_BASE + api.code,
       title,
       detail: [
         `${title}${status}.`,
         advice,
-        err.retryable ? RETRY : undefined,
-        err.upstreamReason ? `The upstream said: "${redact(err.upstreamReason)}"` : undefined,
-        err.hint ? HINT_TEXT[err.hint] : undefined,
+        api.retryable ? RETRY : undefined,
+        api.upstreamReason ? `The upstream said: "${redact(api.upstreamReason)}"` : undefined,
+        api.hint ? HINT_TEXT[api.hint] : undefined,
       ]
         .filter(Boolean)
         .join(" "),
-      retryable: err.retryable,
-      ...(err.status ? { upstream_status: err.status } : {}),
+      retryable: api.retryable,
+      ...(api.status ? { upstream_status: api.status } : {}),
     };
   }
   // A tool error, not a JSON-RPC one: it arises while the tool runs, so the

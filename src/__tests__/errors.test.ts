@@ -1,6 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ApiError, classifyStatus, isOutage, redact, type ApiErrorCode } from "../lib/errors.ts";
+import { z } from "zod";
+import {
+  ApiError,
+  asApiError,
+  classifyStatus,
+  isOutage,
+  redact,
+  type ApiErrorCode,
+} from "../lib/errors.ts";
 
 test("classifyStatus maps HTTP codes to error codes", () => {
   assert.equal(classifyStatus(401), "unauthorized");
@@ -68,4 +76,18 @@ test("ApiError carries an optional hint that defaults to undefined", () => {
     hint: "client_id_would_help",
   });
   assert.equal(hinted.hint, "client_id_would_help");
+});
+
+// A shaper's schema rejecting upstream data (Tenrai changed a field's type) is the upstream
+// answering unusably, so the fallback and a cached copy may cover it; a plain Error stays a bug.
+test("asApiError lifts a ZodError to bad_response and leaves other errors alone", () => {
+  const zodErr = z.strictObject({ score: z.number() }).safeParse({ score: "8.75" }).error!;
+  const lifted = asApiError(zodErr);
+  assert.equal(lifted?.code, "bad_response");
+  assert.equal(lifted?.cause, zodErr);
+  assert.equal(isOutage(zodErr), true);
+  const api = new ApiError({ code: "not_found", message: "x" });
+  assert.equal(asApiError(api), api);
+  assert.equal(asApiError(new Error("bug")), undefined);
+  assert.equal(isOutage(new Error("bug")), false);
 });

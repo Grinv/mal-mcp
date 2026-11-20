@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 // Typed errors. Clients throw `ApiError` for upstream failures; tool handlers throw
 // `ToolError` for failures this server detects itself. lib/result.ts's toProblem() turns
 // either into an MCP tool result. Both carry facts only: all tool-facing prose lives in
@@ -82,9 +84,29 @@ export class ApiError extends Error {
   }
 }
 
+/**
+ * `err` as a classified upstream failure, or undefined for a bug in this server. A ZodError is a
+ * shaper's schema rejecting what it built from an upstream response (e.g. Tenrai changed a
+ * field's type): every schema.parse() a tool call reaches checks upstream-derived data, so it is
+ * the upstream answering with something unusable — bad_response, an outage that the fallback or
+ * a cached copy can cover.
+ */
+export function asApiError(err: unknown): ApiError | undefined {
+  if (err instanceof ApiError) return err;
+  if (err instanceof z.ZodError) {
+    return new ApiError({
+      code: "bad_response",
+      message: `Unexpected data shape: ${err.message}`,
+      cause: err,
+    });
+  }
+  return undefined;
+}
+
 /** Whether `err` means the upstream couldn't answer (see KIND). */
-export function isOutage(err: unknown): err is ApiError {
-  return err instanceof ApiError && KIND[err.code].outage;
+export function isOutage(err: unknown): boolean {
+  const api = asApiError(err);
+  return api !== undefined && KIND[api.code].outage;
 }
 
 /** A failure this server detects itself while a tool runs, with the sentence the agent reads. */
