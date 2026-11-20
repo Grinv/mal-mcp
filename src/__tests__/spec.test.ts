@@ -11,7 +11,8 @@ import { callSignal } from "../lib/cancel.ts";
 import { ToolError } from "../lib/errors.ts";
 import { silentLogger } from "./helpers.ts";
 
-async function connect(handler: () => Promise<Record<string, unknown>>) {
+// `unknown`: one test returns data its outputSchema rejects, on purpose.
+async function connect(handler: () => Promise<unknown>) {
   const server = new McpServer({ name: "t", version: "0" });
   registerTools(
     server,
@@ -23,7 +24,7 @@ async function connect(handler: () => Promise<Record<string, unknown>>) {
         inputSchema: z.strictObject({}),
         outputSchema: z.strictObject({ n: z.number() }),
         annotations: {},
-        handler,
+        handler: handler as () => Promise<{ n: number }>,
       }),
     ],
     silentLogger(),
@@ -73,7 +74,7 @@ test("the client cancelling a call aborts the handler's call signal", async () =
   const client = await connect(async () => {
     const signal = callSignal.getStore()!;
     signal.addEventListener("abort", () => sawAbort(true), { once: true });
-    return new Promise<Record<string, unknown>>(() => {}); // never answers
+    return new Promise<never>(() => {}); // never answers
   });
   const controller = new AbortController();
   const call = client.callTool({ name: "t", arguments: {} }, { signal: controller.signal });

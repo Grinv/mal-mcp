@@ -38,8 +38,7 @@ export function registerPrompts(server: McpServer, tenrai: TenraiClient): void {
             // surfacing in the client's live-typing UI.
             try {
               const r = await tenrai.searchAnime({ q, limit: COMPLETION_LIMIT });
-              const results = r.results as { title?: string }[] | undefined;
-              return (results ?? [])
+              return r.results
                 .map((a) => a.title)
                 .filter((t): t is string => Boolean(t))
                 .slice(0, COMPLETION_LIMIT);

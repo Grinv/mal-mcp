@@ -68,6 +68,9 @@ export function listPageSchema<T extends z.ZodTypeAny>(item: T) {
   });
 }
 
+/** What a client builds for a listPageSchema(item) tool. */
+export type ListPage<T extends z.ZodTypeAny> = z.input<ReturnType<typeof listPageSchema<T>>>;
+
 // ---- summarizeAnime / summarizeManga (+ official-fallback equivalents) -------
 
 export const animeSummarySchema = z.strictObject({

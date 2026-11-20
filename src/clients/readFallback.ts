@@ -5,6 +5,7 @@
 // itself a beta service (per its own docs) that can have its own outages independent of MAL's —
 // this fallback tier is defense-in-depth against that, not against any one upstream's specific
 // failure mode.
+import type { z } from "zod";
 import { ApiError, isCancelled, isOutage } from "../lib/errors.ts";
 import type { Logger } from "../lib/logger.ts";
 import { note } from "../lib/notes.ts";
@@ -17,6 +18,16 @@ import { note } from "../lib/notes.ts";
 // official-API equivalent and are simply unavailable during a fallback (documented
 // degraded-mode trade-off).
 import type { SeasonOrderBy, SortDir } from "./tenraiEnums.ts";
+import type {
+  animeDetailSchema,
+  animeSummarySchema,
+  ListPage,
+  mangaDetailSchema,
+  mangaSummarySchema,
+  recommendationsSchema,
+  statisticsSchema,
+} from "../lib/format.schemas.ts";
+type Out<S extends z.ZodType> = Promise<z.input<S>>;
 export interface ReadFallback {
   hasClientId(): boolean;
   searchAnimeOfficial(p: {
@@ -24,27 +35,27 @@ export interface ReadFallback {
     limit?: number;
     page?: number;
     sfw?: boolean;
-  }): Promise<Record<string, unknown>>;
+  }): Promise<ListPage<typeof animeSummarySchema>>;
   searchMangaOfficial(p: {
     q: string;
     limit?: number;
     page?: number;
     sfw?: boolean;
-  }): Promise<Record<string, unknown>>;
+  }): Promise<ListPage<typeof mangaSummarySchema>>;
   topAnimeOfficial(p: {
     type?: string;
     filter?: string;
     sfw?: boolean;
     limit?: number;
     page?: number;
-  }): Promise<Record<string, unknown>>;
+  }): Promise<ListPage<typeof animeSummarySchema>>;
   topMangaOfficial(p: {
     type?: string;
     filter?: string;
     sfw?: boolean;
     limit?: number;
     page?: number;
-  }): Promise<Record<string, unknown>>;
+  }): Promise<ListPage<typeof mangaSummarySchema>>;
   seasonOfficial(
     year: number,
     season: string,
@@ -55,12 +66,12 @@ export interface ReadFallback {
       order_by?: SeasonOrderBy;
       sort?: SortDir;
     },
-  ): Promise<Record<string, unknown>>;
-  animeRecommendationsOfficial(id: number): Promise<Record<string, unknown>>;
-  mangaRecommendationsOfficial(id: number): Promise<Record<string, unknown>>;
-  animeDetailsOfficial(id: number): Promise<Record<string, unknown>>;
-  mangaDetailsOfficial(id: number): Promise<Record<string, unknown>>;
-  animeStatisticsOfficial(id: number): Promise<Record<string, unknown>>;
+  ): Promise<ListPage<typeof animeSummarySchema>>;
+  animeRecommendationsOfficial(id: number): Out<typeof recommendationsSchema>;
+  mangaRecommendationsOfficial(id: number): Out<typeof recommendationsSchema>;
+  animeDetailsOfficial(id: number): Out<typeof animeDetailSchema>;
+  mangaDetailsOfficial(id: number): Out<typeof mangaDetailSchema>;
+  animeStatisticsOfficial(id: number): Out<typeof statisticsSchema>;
 }
 
 /** Run `primary`; on an outage (errors.ts KIND: Tenrai couldn't answer, so a different backend
@@ -68,14 +79,15 @@ export interface ReadFallback {
  *  fallback configured, retry once via `fallback` instead of throwing. `fallback` always loses
  *  some filtering fidelity vs `primary` (the official API's params don't line up 1:1 with
  *  Tenrai's) — a degraded-mode trade-off, not parity, so a fallback answer is noted
- *  (lib/notes.ts): the agent is told, and TtlCache doesn't store it. */
-export async function withFallback(
+ *  (lib/notes.ts): the agent is told, and TtlCache doesn't store it. The shape, though, is
+ *  parity: `T` comes from `primary` alone, and `fallbackCall` must produce it too. */
+export async function withFallback<T>(
   logger: Logger,
   fallback: ReadFallback | undefined,
   label: string,
-  primary: () => Promise<Record<string, unknown>>,
-  fallbackCall: () => Promise<Record<string, unknown>>,
-): Promise<Record<string, unknown>> {
+  primary: () => Promise<T>,
+  fallbackCall: () => Promise<NoInfer<T>>,
+): Promise<T> {
   try {
     return await primary();
   } catch (err) {

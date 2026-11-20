@@ -18,7 +18,10 @@ interface Entry<T> {
   notes: CallNotes;
 }
 
-export class TtlCache<T> {
+// `T` bounds every value; a call can narrow it to its own `V`. One cache holds many value types
+// (TenraiClient keeps one for all its reads), and the key decides which: a caller never reads a
+// key it didn't write with the same compute, which is what makes the cast in #dedupe/replay sound.
+export class TtlCache<T = unknown> {
   readonly #ttlMs: number;
   readonly #max: number;
   readonly #map = new Map<string, Entry<T>>();
@@ -56,9 +59,9 @@ export class TtlCache<T> {
    *  wrapStaleOnError; a given server may call only one of the two (this one has
    *  no caller here — sibling carcasses use it), but both stay part of this
    *  reusable cache by design. Not dead code. */
-  async wrap(key: string, compute: () => Promise<T>): Promise<T> {
+  async wrap<V extends T>(key: string, compute: () => Promise<V>): Promise<V> {
     const hit = this.#fresh(key);
-    if (hit) return replay(hit);
+    if (hit) return replay(hit) as V;
     return replay(await this.#dedupe(key, compute));
   }
 
@@ -68,16 +71,16 @@ export class TtlCache<T> {
    * while the upstream is down; an authoritative answer (a 404, a bad request) is never
    * papered over.
    */
-  async wrapStaleOnError(key: string, compute: () => Promise<T>): Promise<T> {
+  async wrapStaleOnError<V extends T>(key: string, compute: () => Promise<V>): Promise<V> {
     const hit = this.#fresh(key);
-    if (hit) return replay(hit);
+    if (hit) return replay(hit) as V;
     try {
       return replay(await this.#dedupe(key, compute));
     } catch (err) {
       const stale = isOutage(err) ? this.#stale(key) : undefined;
       if (!stale) throw err;
       note({ staleAgeMs: Date.now() - stale.fetched });
-      return replay(stale);
+      return replay(stale) as V;
     }
   }
 
@@ -98,7 +101,10 @@ export class TtlCache<T> {
   // value. The value is cached exactly once — unless it came from the official-API
   // fallback, which is thinner and would stay pinned for the whole TTL long after
   // Tenrai recovered. A rejection reaches every waiter, and the next call retries.
-  #dedupe(key: string, compute: () => Promise<T>): Promise<{ value: T; notes: CallNotes }> {
+  #dedupe<V extends T>(
+    key: string,
+    compute: () => Promise<V>,
+  ): Promise<{ value: V; notes: CallNotes }> {
     return this.#flights.run(
       key,
       async (signal) => {
@@ -108,7 +114,7 @@ export class TtlCache<T> {
         return { value, notes };
       },
       callSignal.getStore(),
-    );
+    ) as Promise<{ value: V; notes: CallNotes }>;
   }
 }
 

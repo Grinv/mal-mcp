@@ -25,11 +25,11 @@ function fakeLogger(): Logger & { warnings: string[] } {
 function fakeFallback(hasClientId = true): ReadFallback {
   return {
     hasClientId: () => hasClientId,
-    searchAnimeOfficial: async () => ({ results: [] }),
-    searchMangaOfficial: async () => ({ results: [] }),
-    topAnimeOfficial: async () => ({ results: [] }),
-    topMangaOfficial: async () => ({ results: [] }),
-    seasonOfficial: async () => ({ results: [] }),
+    searchAnimeOfficial: async () => ({ results: [], page: {} }),
+    searchMangaOfficial: async () => ({ results: [], page: {} }),
+    topAnimeOfficial: async () => ({ results: [], page: {} }),
+    topMangaOfficial: async () => ({ results: [], page: {} }),
+    seasonOfficial: async () => ({ results: [], page: {} }),
     animeRecommendationsOfficial: async () => ({ recommendations: [] }),
     mangaRecommendationsOfficial: async () => ({ recommendations: [] }),
     animeDetailsOfficial: async () => ({ mal_id: 0 }),
@@ -40,7 +40,7 @@ function fakeFallback(hasClientId = true): ReadFallback {
 
 test("withFallback returns the primary result without touching the fallback on success", async () => {
   const logger = fakeLogger();
-  const res = await withFallback(
+  const res = await withFallback<unknown>(
     logger,
     fakeFallback(),
     "test",
@@ -55,7 +55,7 @@ test("withFallback returns the primary result without touching the fallback on s
 
 test("withFallback retries via the fallback on a retryable ApiError and logs a warning", async () => {
   const logger = fakeLogger();
-  const res = await withFallback(
+  const res = await withFallback<unknown>(
     logger,
     fakeFallback(),
     "anime search",
@@ -73,7 +73,7 @@ test("withFallback attaches the client_id_would_help hint (not prose) when no fa
   const logger = fakeLogger();
   await assert.rejects(
     () =>
-      withFallback(
+      withFallback<unknown>(
         logger,
         undefined,
         "test",
@@ -95,7 +95,7 @@ test("withFallback attaches the same hint when the fallback has no client id", a
   const logger = fakeLogger();
   await assert.rejects(
     () =>
-      withFallback(
+      withFallback<unknown>(
         logger,
         fakeFallback(false),
         "test",
@@ -112,7 +112,7 @@ test("withFallback attaches the same hint when the fallback has no client id", a
 test("withFallback rethrows a non-upstream error (e.g. bad_request) without trying the fallback", async () => {
   const logger = fakeLogger();
   await assert.rejects(() =>
-    withFallback(
+    withFallback<unknown>(
       logger,
       fakeFallback(),
       "test",
@@ -129,7 +129,7 @@ test("withFallback rethrows a non-ApiError without trying the fallback", async (
   const logger = fakeLogger();
   await assert.rejects(
     () =>
-      withFallback(
+      withFallback<unknown>(
         logger,
         fakeFallback(),
         "test",
@@ -166,7 +166,7 @@ test("currentSeason puts every month, first and last day, in MAL's season", () =
 
 test("withFallback falls back on a Tenrai 429 rather than surfacing the rate limit", async () => {
   const logger = fakeLogger();
-  const out = await withFallback(
+  const out = await withFallback<unknown>(
     logger,
     fakeFallback(),
     "anime search",
@@ -180,7 +180,7 @@ test("withFallback falls back on a Tenrai 429 rather than surfacing the rate lim
 
 test("withFallback falls back when Tenrai answers 200 with unparseable JSON", async () => {
   const logger = fakeLogger();
-  const out = await withFallback(
+  const out = await withFallback<unknown>(
     logger,
     fakeFallback(),
     "anime search",
@@ -195,7 +195,7 @@ test("withFallback falls back when Tenrai answers 200 with unparseable JSON", as
 test("a 429 with no Client ID configured carries the client_id_would_help hint", async () => {
   const logger = fakeLogger();
   await assert.rejects(
-    withFallback(
+    withFallback<unknown>(
       logger,
       fakeFallback(false),
       "anime search",
@@ -214,7 +214,7 @@ test("a failing fallback rethrows the original Tenrai error, not the fallback's 
   // rejected the access token — run login_mal" on a read tool that needs no token at all.
   const logger = fakeLogger();
   await assert.rejects(
-    withFallback(
+    withFallback<unknown>(
       logger,
       fakeFallback(),
       "anime search",
@@ -246,7 +246,7 @@ test("a failing fallback rethrows the original Tenrai error, not the fallback's 
 test("withFallback notes when the fallback served the response, and only then", async () => {
   const served: CallNotes = {};
   await callNotes.run(served, () =>
-    withFallback(
+    withFallback<unknown>(
       fakeLogger(),
       fakeFallback(),
       "anime details",
@@ -260,7 +260,7 @@ test("withFallback notes when the fallback served the response, and only then", 
 
   const primary: CallNotes = {};
   await callNotes.run(primary, () =>
-    withFallback(
+    withFallback<unknown>(
       fakeLogger(),
       fakeFallback(),
       "anime details",
@@ -271,12 +271,12 @@ test("withFallback notes when the fallback served the response, and only then", 
   assert.deepEqual(primary, {});
 });
 
-test("withFallback falls back when Tenrai's data fails its shaper's schema", async () => {
-  const out = await withFallback(
+test("withFallback falls back when Tenrai's data fails its input schema", async () => {
+  const out = await withFallback<unknown>(
     fakeLogger(),
     fakeFallback(),
     "anime details",
-    async () => parseUpstream(z.strictObject({ score: z.number() }), { score: "8.75" }, "Tenrai"),
+    async () => parseUpstream(z.looseObject({ score: z.number() }), { score: "8.75" }, "Tenrai"),
     async () => ({ results: ["official"] }),
   );
   assert.deepEqual(out, { results: ["official"] });
@@ -286,7 +286,7 @@ test("withFallback falls back when Tenrai's data fails its shaper's schema", asy
 // would let the stale cache answer a call nobody is waiting for, and log a false double failure.
 test("withFallback rethrows a cancellation from the fallback as is", async () => {
   await assert.rejects(
-    withFallback(
+    withFallback<unknown>(
       fakeLogger(),
       fakeFallback(),
       "anime details",

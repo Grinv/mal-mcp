@@ -188,7 +188,7 @@ interface EntityNewsParams {
 
 export class TenraiClient {
   readonly #http: HttpClient;
-  readonly #cache: TtlCache<Record<string, unknown>>;
+  readonly #cache: TtlCache;
   readonly #logger: Logger;
   readonly #fallback: ReadFallback | undefined;
 
@@ -230,13 +230,13 @@ export class TenraiClient {
   }
 
   /** Cache by `key`, GET `path`, then shape the `data` (item or array). */
-  async #cached<S extends ItemSchema>(
+  async #cached<S extends ItemSchema, R>(
     key: string,
     path: string,
     schema: S,
-    shape: (data: z.output<S>["data"]) => Record<string, unknown>,
+    shape: (data: z.output<S>["data"]) => R,
     query?: Query,
-  ): Promise<Record<string, unknown>> {
+  ): Promise<R> {
     return this.#cache.wrapStaleOnError(key, async () => {
       const res = await this.#http.getJson(path, { query, schema });
       return shape(res.data);
@@ -246,18 +246,18 @@ export class TenraiClient {
   /** Cache by `key` a read that can fall back to the official API. A fallback answer is
    *  noted (readFallback.ts), which also keeps TtlCache from storing it: the thinner payload
    *  would stay pinned under this key for the whole TTL after Tenrai recovered. */
-  #cachedWithFallback(
+  #cachedWithFallback<T>(
     key: string,
     label: string,
-    primary: () => Promise<Record<string, unknown>>,
-    fallbackCall: () => Promise<Record<string, unknown>>,
-  ): Promise<Record<string, unknown>> {
+    primary: () => Promise<T>,
+    fallbackCall: () => Promise<NoInfer<T>>,
+  ): Promise<T> {
     return this.#cache.wrapStaleOnError(key, () =>
       withFallback(this.#logger, this.#fallback, label, primary, fallbackCall),
     );
   }
 
-  async searchAnime(p: AnimeSearchParams): Promise<Record<string, unknown>> {
+  async searchAnime(p: AnimeSearchParams) {
     const primary = () =>
       this.#list(
         "anime",
@@ -288,7 +288,7 @@ export class TenraiClient {
     );
   }
 
-  async searchManga(p: MangaSearchParams): Promise<Record<string, unknown>> {
+  async searchManga(p: MangaSearchParams) {
     const primary = () =>
       this.#list(
         "manga",
@@ -307,79 +307,68 @@ export class TenraiClient {
     );
   }
 
-  async getAnime(id: number, sfw?: boolean, sfwStrict?: boolean): Promise<Record<string, unknown>> {
-    return this.#details("anime", id, sfw, sfwStrict);
+  async getAnime(id: number, sfw?: boolean, sfwStrict?: boolean) {
+    return this.#details("anime", id, sfw, sfwStrict, ANIME_FULL, summarizeAnimeFull, () =>
+      this.#fallback!.animeDetailsOfficial(id),
+    );
   }
 
-  async getManga(id: number, sfw?: boolean, sfwStrict?: boolean): Promise<Record<string, unknown>> {
-    return this.#details("manga", id, sfw, sfwStrict);
+  async getManga(id: number, sfw?: boolean, sfwStrict?: boolean) {
+    return this.#details("manga", id, sfw, sfwStrict, MANGA_FULL, summarizeMangaFull, () =>
+      this.#fallback!.mangaDetailsOfficial(id),
+    );
   }
 
   // sfw/sfw_strict don't filter the requested anime/manga itself (its own id was asked for
   // explicitly) — they filter NSFW entries out of its nested `relations` list. No effect during
   // an official-API fallback: animeDetailsOfficial/mangaDetailsOfficial take no sfw param.
-  #details(
+  #details<S extends ItemSchema, R>(
     kind: "anime" | "manga",
     id: number,
-    sfw?: boolean,
-    sfwStrict?: boolean,
-  ): Promise<Record<string, unknown>> {
+    sfw: boolean | undefined,
+    sfwStrict: boolean | undefined,
+    schema: S,
+    shape: (data: z.output<S>["data"]) => R,
+    fallbackCall: () => Promise<NoInfer<R>>,
+  ) {
     return this.#cachedWithFallback(
       this.#sfwCacheKey(`${kind}:${id}`, sfw, sfwStrict),
       `${kind} details`,
       async () => {
-        const query = { sfw, ...sfwStrictQuery(sfwStrict) };
-        const path = `${kind}/${id}/full`;
-        return kind === "anime"
-          ? summarizeAnimeFull((await this.#http.getJson(path, { query, schema: ANIME_FULL })).data)
-          : summarizeMangaFull(
-              (await this.#http.getJson(path, { query, schema: MANGA_FULL })).data,
-            );
+        const res = await this.#http.getJson(`${kind}/${id}/full`, {
+          query: { sfw, ...sfwStrictQuery(sfwStrict) },
+          schema,
+        });
+        return shape(res.data);
       },
-      () =>
-        kind === "anime"
-          ? this.#fallback!.animeDetailsOfficial(id)
-          : this.#fallback!.mangaDetailsOfficial(id),
+      fallbackCall,
     );
   }
 
-  async getAnimeCharacters(id: number): Promise<Record<string, unknown>> {
+  async getAnimeCharacters(id: number) {
     return this.#cached(`anime-characters:${id}`, `anime/${id}/characters`, CHARACTERS, (d) =>
       summarizeCharacters(d, true),
     );
   }
 
-  async getMangaCharacters(id: number): Promise<Record<string, unknown>> {
+  async getMangaCharacters(id: number) {
     return this.#cached(`manga-characters:${id}`, `manga/${id}/characters`, CHARACTERS, (d) =>
       summarizeCharacters(d, false),
     );
   }
 
-  async getAnimeRecommendations(
-    id: number,
-    sfw?: boolean,
-    sfwStrict?: boolean,
-  ): Promise<Record<string, unknown>> {
+  async getAnimeRecommendations(id: number, sfw?: boolean, sfwStrict?: boolean) {
     return this.#recommendations("anime", id, sfw, sfwStrict);
   }
 
-  async getMangaRecommendations(
-    id: number,
-    sfw?: boolean,
-    sfwStrict?: boolean,
-  ): Promise<Record<string, unknown>> {
+  async getMangaRecommendations(id: number, sfw?: boolean, sfwStrict?: boolean) {
     return this.#recommendations("manga", id, sfw, sfwStrict);
   }
 
   // sfw/sfw_strict filter NSFW entries out of the recommendation list itself. No effect during
   // an official-API fallback: animeRecommendationsOfficial/mangaRecommendationsOfficial take no
   // sfw param.
-  #recommendations(
-    kind: "anime" | "manga",
-    id: number,
-    sfw?: boolean,
-    sfwStrict?: boolean,
-  ): Promise<Record<string, unknown>> {
+  #recommendations(kind: "anime" | "manga", id: number, sfw?: boolean, sfwStrict?: boolean) {
     return this.#cachedWithFallback(
       this.#sfwCacheKey(`${kind}-recs:${id}`, sfw, sfwStrict),
       `${kind} recommendations`,
@@ -404,7 +393,7 @@ export class TenraiClient {
     limit?: number;
     sfw?: boolean;
     sfw_strict?: boolean;
-  }): Promise<Record<string, unknown>> {
+  }) {
     const res = await this.#http.getJson("recommendations/anime", {
       query: { page: p.page, limit: p.limit, sfw: p.sfw, ...sfwStrictQuery(p.sfw_strict) },
       schema: RECENT_RECOMMENDATIONS,
@@ -417,7 +406,7 @@ export class TenraiClient {
     limit?: number;
     sfw?: boolean;
     sfw_strict?: boolean;
-  }): Promise<Record<string, unknown>> {
+  }) {
     const res = await this.#http.getJson("recommendations/manga", {
       query: { page: p.page, limit: p.limit, sfw: p.sfw, ...sfwStrictQuery(p.sfw_strict) },
       schema: RECENT_RECOMMENDATIONS,
@@ -425,19 +414,11 @@ export class TenraiClient {
     return summarizeRecentRecommendations(res.data, res.pagination);
   }
 
-  async getAnimeReviews(
-    id: number,
-    limit: number,
-    params: ReviewParams = {},
-  ): Promise<Record<string, unknown>> {
+  async getAnimeReviews(id: number, limit: number, params: ReviewParams = {}) {
     return this.#reviews("anime", id, limit, params);
   }
 
-  async getMangaReviews(
-    id: number,
-    limit: number,
-    params: ReviewParams = {},
-  ): Promise<Record<string, unknown>> {
+  async getMangaReviews(id: number, limit: number, params: ReviewParams = {}) {
     return this.#reviews("manga", id, limit, params);
   }
 
@@ -447,12 +428,7 @@ export class TenraiClient {
   // page) — `limit` is applied here, client-side, to actually honor the tool's own
   // documented default/cap instead of silently ignoring it. `page`/`sort`/`preliminary`/
   // `spoilers`/`sentiment` ARE real upstream params (unlike `limit`) and are forwarded as-is.
-  async #reviews(
-    kind: "anime" | "manga",
-    id: number,
-    limit: number,
-    params: ReviewParams,
-  ): Promise<Record<string, unknown>> {
+  async #reviews(kind: "anime" | "manga", id: number, limit: number, params: ReviewParams) {
     const res = await this.#http.getJson(`${kind}/${id}/reviews`, {
       query: { ...params },
       schema: REVIEWS,
@@ -465,44 +441,28 @@ export class TenraiClient {
 
   // Not cached: the response is paginated, and the cache key here would not
   // include `page`, so caching would return the wrong page on later calls.
-  async getAnimeEpisodes(
-    id: number,
-    p: { page?: number; filler?: boolean; recap?: boolean } = {},
-  ): Promise<Record<string, unknown>> {
+  async getAnimeEpisodes(id: number, p: { page?: number; filler?: boolean; recap?: boolean } = {}) {
     const res = await this.#http.getJson(`anime/${id}/episodes`, { query: p, schema: EPISODES });
     return summarizeEpisodes(res.data, res.pagination);
   }
 
-  async getAnimeVideos(id: number): Promise<Record<string, unknown>> {
+  async getAnimeVideos(id: number) {
     return this.#cached(`anime-videos:${id}`, `anime/${id}/videos`, VIDEOS, (v) =>
       summarizeAnimeVideos(v),
     );
   }
 
-  async getAnimeGenres(
-    filter?: GenreFilter,
-    sfw?: boolean,
-    sfwStrict?: boolean,
-  ): Promise<Record<string, unknown>> {
+  async getAnimeGenres(filter?: GenreFilter, sfw?: boolean, sfwStrict?: boolean) {
     return this.#genres("anime", filter, sfw, sfwStrict);
   }
 
-  async getMangaGenres(
-    filter?: GenreFilter,
-    sfw?: boolean,
-    sfwStrict?: boolean,
-  ): Promise<Record<string, unknown>> {
+  async getMangaGenres(filter?: GenreFilter, sfw?: boolean, sfwStrict?: boolean) {
     return this.#genres("manga", filter, sfw, sfwStrict);
   }
 
   // Genre IDs feed the `genres` param of search_*; they rarely change, so cache. sfw/sfw_strict
   // drop the adult/Ecchi genres themselves from the list (verified live: 78 → 76 → 75 anime).
-  #genres(
-    kind: "anime" | "manga",
-    filter?: GenreFilter,
-    sfw?: boolean,
-    sfwStrict?: boolean,
-  ): Promise<Record<string, unknown>> {
+  #genres(kind: "anime" | "manga", filter?: GenreFilter, sfw?: boolean, sfwStrict?: boolean) {
     return this.#cached(
       this.#sfwCacheKey(`genres:${kind}:${filter ?? "all"}`, sfw, sfwStrict),
       `genres/${kind}`,
@@ -512,7 +472,7 @@ export class TenraiClient {
     );
   }
 
-  async getTopAnime(p: AnimeTopParams): Promise<Record<string, unknown>> {
+  async getTopAnime(p: AnimeTopParams) {
     return withFallback(
       this.#logger,
       this.#fallback,
@@ -541,7 +501,7 @@ export class TenraiClient {
     );
   }
 
-  async getTopManga(p: MangaTopParams): Promise<Record<string, unknown>> {
+  async getTopManga(p: MangaTopParams) {
     return withFallback(
       this.#logger,
       this.#fallback,
@@ -564,7 +524,7 @@ export class TenraiClient {
     );
   }
 
-  async getSeason(p: SeasonParams): Promise<Record<string, unknown>> {
+  async getSeason(p: SeasonParams) {
     const path = p.year && p.season ? `seasons/${p.year}/${p.season}` : "seasons/now";
     return withFallback(
       this.#logger,
@@ -587,7 +547,7 @@ export class TenraiClient {
     );
   }
 
-  async getUpcomingSeason(p: SeasonParams): Promise<Record<string, unknown>> {
+  async getUpcomingSeason(p: SeasonParams) {
     return withFallback(
       this.#logger,
       this.#fallback,
@@ -606,7 +566,7 @@ export class TenraiClient {
     );
   }
 
-  async getSchedule(p: ScheduleParams): Promise<Record<string, unknown>> {
+  async getSchedule(p: ScheduleParams) {
     return this.#list(
       "schedules",
       {
@@ -625,15 +585,11 @@ export class TenraiClient {
 
   // ---- characters & people (Tier 1) ----------------------------------------
 
-  async searchCharacters(p: CharacterSearchParams): Promise<Record<string, unknown>> {
+  async searchCharacters(p: CharacterSearchParams) {
     return this.#list("characters", { ...p }, CHARACTER_LIST, (c) => summarizeCharacter(c));
   }
 
-  async getCharacter(
-    id: number,
-    sfw?: boolean,
-    sfwStrict?: boolean,
-  ): Promise<Record<string, unknown>> {
+  async getCharacter(id: number, sfw?: boolean, sfwStrict?: boolean) {
     return this.#cached(
       this.#sfwCacheKey(`character:${id}`, sfw, sfwStrict),
       `characters/${id}/full`,
@@ -643,16 +599,11 @@ export class TenraiClient {
     );
   }
 
-  async searchPeople(p: PersonSearchParams): Promise<Record<string, unknown>> {
+  async searchPeople(p: PersonSearchParams) {
     return this.#list("people", { ...p }, PERSON_LIST, (person) => summarizePerson(person));
   }
 
-  async getPerson(
-    id: number,
-    sfw?: boolean,
-    sfwStrict?: boolean,
-    fullCredits?: boolean,
-  ): Promise<Record<string, unknown>> {
+  async getPerson(id: number, sfw?: boolean, sfwStrict?: boolean, fullCredits?: boolean) {
     // full_credits changes the shaped output, not the request, so it belongs in the cache key —
     // otherwise a capped response would be served to a caller that asked for everything.
     return this.#cached(
@@ -664,14 +615,14 @@ export class TenraiClient {
     );
   }
 
-  async getAnimeStaff(id: number): Promise<Record<string, unknown>> {
+  async getAnimeStaff(id: number) {
     return this.#cached(`anime-staff:${id}`, `anime/${id}/staff`, STAFF, summarizeStaff);
   }
 
   // ---- discovery & statistics (Tier 2) -------------------------------------
 
   // Random endpoints are never cached — the whole point is a fresh pick.
-  async getRandomAnime(sfw?: boolean, sfwStrict?: boolean): Promise<Record<string, unknown>> {
+  async getRandomAnime(sfw?: boolean, sfwStrict?: boolean) {
     const res = await this.#http.getJson("random/anime", {
       query: { sfw, ...sfwStrictQuery(sfwStrict) },
       schema: ANIME_FULL,
@@ -679,7 +630,7 @@ export class TenraiClient {
     return summarizeAnimeFull(res.data);
   }
 
-  async getRandomManga(sfw?: boolean, sfwStrict?: boolean): Promise<Record<string, unknown>> {
+  async getRandomManga(sfw?: boolean, sfwStrict?: boolean) {
     const res = await this.#http.getJson("random/manga", {
       query: { sfw, ...sfwStrictQuery(sfwStrict) },
       schema: MANGA_FULL,
@@ -687,7 +638,7 @@ export class TenraiClient {
     return summarizeMangaFull(res.data);
   }
 
-  async getAnimeStatistics(id: number): Promise<Record<string, unknown>> {
+  async getAnimeStatistics(id: number) {
     return this.#cachedWithFallback(
       `anime-stats:${id}`,
       "anime statistics",
@@ -700,7 +651,7 @@ export class TenraiClient {
   }
 
   // No official-API equivalent for manga statistics (see officialReads.ts) — always Tenrai-only.
-  async getMangaStatistics(id: number): Promise<Record<string, unknown>> {
+  async getMangaStatistics(id: number) {
     return this.#cached(
       `manga-stats:${id}`,
       `manga/${id}/statistics`,
@@ -711,11 +662,11 @@ export class TenraiClient {
 
   // ---- broader surface (Tier 3) --------------------------------------------
 
-  async getProducers(p: ProducerSearchParams): Promise<Record<string, unknown>> {
+  async getProducers(p: ProducerSearchParams) {
     return this.#list("producers", { ...p }, PRODUCER_LIST, summarizeProducer);
   }
 
-  async getProducer(id: number): Promise<Record<string, unknown>> {
+  async getProducer(id: number) {
     return this.#cached(
       `producer:${id}`,
       `producers/${id}/full`,
@@ -724,48 +675,44 @@ export class TenraiClient {
     );
   }
 
-  async getMagazines(p: MagazineSearchParams): Promise<Record<string, unknown>> {
+  async getMagazines(p: MagazineSearchParams) {
     return this.#list("magazines", { ...p }, MAGAZINE_LIST, summarizeMagazine);
   }
 
-  async getTopPeople(p: { limit?: number; page?: number }): Promise<Record<string, unknown>> {
+  async getTopPeople(p: { limit?: number; page?: number }) {
     return this.#list("top/people", { ...p }, PERSON_LIST, (person) => summarizePerson(person));
   }
 
-  async getTopCharacters(p: { limit?: number; page?: number }): Promise<Record<string, unknown>> {
+  async getTopCharacters(p: { limit?: number; page?: number }) {
     return this.#list("top/characters", { ...p }, CHARACTER_LIST, (c) => summarizeCharacter(c));
   }
 
   // ---- curated extras ------------------------------------------------------
 
   // Lists which years/seasons exist; helps drive get_seasonal_anime. Very static.
-  async getSeasonsList(): Promise<Record<string, unknown>> {
+  async getSeasonsList() {
     return this.#cached("seasons-list", "seasons", SEASONS, summarizeSeasonsList);
   }
 
-  async getRandomCharacter(): Promise<Record<string, unknown>> {
+  async getRandomCharacter() {
     const res = await this.#http.getJson("random/characters", { schema: CHARACTER_FULL });
     return summarizeCharacterFull(res.data);
   }
 
-  async getRandomPerson(): Promise<Record<string, unknown>> {
+  async getRandomPerson() {
     const res = await this.#http.getJson("random/people", { schema: PERSON_FULL });
     return summarizePersonFull(res.data);
   }
 
-  async getAnimeNews(id: number, p: EntityNewsParams = {}): Promise<Record<string, unknown>> {
+  async getAnimeNews(id: number, p: EntityNewsParams = {}) {
     return this.#news("anime", id, p);
   }
 
-  async getMangaNews(id: number, p: EntityNewsParams = {}): Promise<Record<string, unknown>> {
+  async getMangaNews(id: number, p: EntityNewsParams = {}) {
     return this.#news("manga", id, p);
   }
 
-  #news(
-    kind: "anime" | "manga",
-    id: number,
-    p: EntityNewsParams,
-  ): Promise<Record<string, unknown>> {
+  #news(kind: "anime" | "manga", id: number, p: EntityNewsParams) {
     return this.#list(
       `${kind}/${id}/news`,
       { limit: p.limit, page: p.page, sfw: p.sfw, ...sfwStrictQuery(p.sfwStrict) },
@@ -776,12 +723,12 @@ export class TenraiClient {
 
   // Interest Stacks: user-curated anime/manga lists on MAL. Paginated and community-authored, so
   // not cached (same category as searches and news feeds). No official-API equivalent exists.
-  async getStacks(p: StackSearchParams): Promise<Record<string, unknown>> {
+  async getStacks(p: StackSearchParams) {
     const res = await this.#http.getJson("stacks", { query: stackQuery(p), schema: STACK_LIST });
     return summarizeStacks(res.data, res.pagination);
   }
 
-  async getStack(id: number, sfw?: boolean, sfwStrict?: boolean): Promise<Record<string, unknown>> {
+  async getStack(id: number, sfw?: boolean, sfwStrict?: boolean) {
     return this.#cached(
       `stack:${this.#sfwCacheKey(String(id), sfw, sfwStrict)}`,
       `stacks/${id}`,
@@ -794,19 +741,15 @@ export class TenraiClient {
     );
   }
 
-  async getAnimeStacks(id: number, p: StackParams): Promise<Record<string, unknown>> {
+  async getAnimeStacks(id: number, p: StackParams) {
     return this.#entityStacks("anime", id, p);
   }
 
-  async getMangaStacks(id: number, p: StackParams): Promise<Record<string, unknown>> {
+  async getMangaStacks(id: number, p: StackParams) {
     return this.#entityStacks("manga", id, p);
   }
 
-  async #entityStacks(
-    kind: "anime" | "manga",
-    id: number,
-    p: StackParams,
-  ): Promise<Record<string, unknown>> {
+  async #entityStacks(kind: "anime" | "manga", id: number, p: StackParams) {
     const res = await this.#http.getJson(`${kind}/${id}/stacks`, {
       query: stackQuery(p),
       schema: STACK_LIST,
@@ -822,7 +765,7 @@ export class TenraiClient {
     page?: number;
     sfw?: boolean;
     sfw_strict?: boolean;
-  }): Promise<Record<string, unknown>> {
+  }) {
     return this.#list(
       "news",
       { ...p, ...sfwStrictQuery(p.sfw_strict) },

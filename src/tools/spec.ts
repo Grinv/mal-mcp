@@ -21,9 +21,10 @@ export interface ToolSpec<In extends z.ZodType, Out extends z.ZodType> {
   inputSchema: In;
   outputSchema: Out;
   annotations: ToolAnnotations;
-  /** Returns the structured result; a failure is thrown (ApiError, ToolError) and becomes an
+  /** Returns the structured result, typed by `outputSchema` so the compiler checks every tool
+   *  against what it advertises; a failure is thrown (ApiError, ToolError) and becomes an
    *  isError result in registerTools, so no handler builds a result shape itself. */
-  handler: (args: z.infer<In>) => Promise<Record<string, unknown>>;
+  handler: (args: z.infer<In>) => Promise<z.input<Out>>;
 }
 
 export function defineTool<In extends z.ZodType, Out extends z.ZodType>(

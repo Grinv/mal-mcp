@@ -195,15 +195,15 @@ export class OfficialReadsClient {
     return Boolean(this.#clientId);
   }
 
-  searchAnimeOfficial(p: OfficialSearchParams): Promise<Record<string, unknown>> {
+  searchAnimeOfficial(p: OfficialSearchParams) {
     return this.#list("anime", ANIME_FIELDS, { q: p.q }, p, ANIME_PAGE, summarizeOfficialAnime);
   }
 
-  searchMangaOfficial(p: OfficialSearchParams): Promise<Record<string, unknown>> {
+  searchMangaOfficial(p: OfficialSearchParams) {
     return this.#list("manga", MANGA_FIELDS, { q: p.q }, p, MANGA_PAGE, summarizeOfficialManga);
   }
 
-  topAnimeOfficial(p: OfficialTopParams): Promise<Record<string, unknown>> {
+  topAnimeOfficial(p: OfficialTopParams) {
     return this.#list(
       "anime/ranking",
       ANIME_FIELDS,
@@ -214,7 +214,7 @@ export class OfficialReadsClient {
     );
   }
 
-  topMangaOfficial(p: OfficialTopParams): Promise<Record<string, unknown>> {
+  topMangaOfficial(p: OfficialTopParams) {
     return this.#list(
       "manga/ranking",
       MANGA_FIELDS,
@@ -225,11 +225,7 @@ export class OfficialReadsClient {
     );
   }
 
-  seasonOfficial(
-    year: number,
-    season: string,
-    p: OfficialSeasonParams,
-  ): Promise<Record<string, unknown>> {
+  seasonOfficial(year: number, season: string, p: OfficialSeasonParams) {
     return this.#list(
       `anime/season/${year}/${season}`,
       ANIME_FIELDS,
@@ -240,15 +236,15 @@ export class OfficialReadsClient {
     );
   }
 
-  animeRecommendationsOfficial(id: number): Promise<Record<string, unknown>> {
+  animeRecommendationsOfficial(id: number) {
     return this.#recommendations("anime", id);
   }
 
-  mangaRecommendationsOfficial(id: number): Promise<Record<string, unknown>> {
+  mangaRecommendationsOfficial(id: number) {
     return this.#recommendations("manga", id);
   }
 
-  async #recommendations(kind: "anime" | "manga", id: number): Promise<Record<string, unknown>> {
+  async #recommendations(kind: "anime" | "manga", id: number) {
     if (!this.#clientId) {
       throw new ApiError({ code: "unauthorized", message: "MAL_CLIENT_ID not configured" });
     }
@@ -259,7 +255,7 @@ export class OfficialReadsClient {
     return summarizeOfficialRecommendations(kind, res.recommendations ?? []);
   }
 
-  animeDetailsOfficial(id: number): Promise<Record<string, unknown>> {
+  animeDetailsOfficial(id: number) {
     return this.#details(
       "anime",
       id,
@@ -269,7 +265,7 @@ export class OfficialReadsClient {
     );
   }
 
-  mangaDetailsOfficial(id: number): Promise<Record<string, unknown>> {
+  mangaDetailsOfficial(id: number) {
     return this.#details(
       "manga",
       id,
@@ -279,13 +275,13 @@ export class OfficialReadsClient {
     );
   }
 
-  async #details<S extends z.ZodType>(
+  async #details<S extends z.ZodType, R>(
     kind: "anime" | "manga",
     id: number,
     fields: string,
     schema: S,
-    summarize: (node: z.output<S>) => Record<string, unknown>,
-  ): Promise<Record<string, unknown>> {
+    summarize: (node: z.output<S>) => R,
+  ): Promise<R> {
     if (!this.#clientId) {
       throw new ApiError({ code: "unauthorized", message: "MAL_CLIENT_ID not configured" });
     }
@@ -293,7 +289,7 @@ export class OfficialReadsClient {
   }
 
   // Anime-only — see summarizeOfficialAnimeStatistics's comment for why manga has no equivalent.
-  async animeStatisticsOfficial(id: number): Promise<Record<string, unknown>> {
+  async animeStatisticsOfficial(id: number) {
     if (!this.#clientId) {
       throw new ApiError({ code: "unauthorized", message: "MAL_CLIENT_ID not configured" });
     }
