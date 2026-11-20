@@ -320,6 +320,10 @@ const routes = Object.keys(spec.paths)
   }))
   .sort((a, b) => b.literals - a.literals);
 const unmatched = new Set<string>();
+// Pass 3 (edge values) swaps one leaf of one route's body; `fetched` records which routes a call
+// used, so pass 3 knows whose leaves to try.
+let override: { route: string; path: (string | number)[]; value: unknown } | undefined;
+const fetched = new Set<string>();
 globalThis.fetch = (async (input: string | URL | Request) => {
   const path = new URL(String(input)).pathname.replace(/^\/v1/, "");
   const route = routes.find((r) => r.re.test(path));
@@ -327,11 +331,29 @@ globalThis.fetch = (async (input: string | URL | Request) => {
     unmatched.add(path);
     return new Response("{}", { status: 404, headers: { "content-type": "application/json" } });
   }
+  fetched.add(route.path);
   const schema = spec.paths[route.path]!.get.responses["200"]!.content["application/json"]!.schema;
-  return new Response(JSON.stringify(sample(schema, "")), {
+  const body = sample(schema, "");
+  if (override?.route === route.path) setLeaf(body, override.path, override.value);
+  return new Response(JSON.stringify(body), {
     headers: { "content-type": "application/json" },
   });
 }) as typeof fetch;
+
+/** Paths to every number and string leaf of `value`. */
+function leaves(value: unknown, at: (string | number)[] = []): (string | number)[][] {
+  if (typeof value === "number" || typeof value === "string") return [at];
+  if (Array.isArray(value)) return value.flatMap((v, i) => leaves(v, [...at, i]));
+  if (value && typeof value === "object") {
+    return Object.entries(value).flatMap(([k, v]) => leaves(v, [...at, k]));
+  }
+  return [];
+}
+function setLeaf(target: unknown, path: (string | number)[], value: unknown): void {
+  let cur = target as Record<string | number, unknown>;
+  for (const k of path.slice(0, -1)) cur = cur[k] as Record<string | number, unknown>;
+  cur[path.at(-1)!] = value;
+}
 
 // Tools that need more than an `id`; personal-list and login tools talk to the official MAL API,
 // which has no spec here.
@@ -364,6 +386,63 @@ for (const mode of [false, true]) {
   await client.close();
   await server.close();
 }
+// ---- 3. edge values ----------------------------------------------------------------------------
+// No upstream value may surface as `internal`: that would mean an input schema lets through a
+// value the output schema rejects (the parity the compiler can't see: ints, ranges, formats), so
+// a quirk of Tenrai's turns into "a bug in mal-mcp, please report it" with no fallback. For every
+// tool, every number/string leaf of every body it reads is swapped, one at a time, for an edge
+// value; the result may be a normal answer, bad_response or a noted drop — never internal.
+const EDGE_NUMBERS = [-1, 0, 1.5, 1e12];
+const EDGE_STRINGS = ["", "not a url or date"];
+let edgeCalls = 0;
+{
+  nullMode = false;
+  const config = loadConfig({
+    TENRAI_BASE_URL: "http://tenrai.test/v1",
+    HTTP_RETRIES: "0",
+    TENRAI_MIN_INTERVAL_MS: "0",
+    CACHE_TTL_MS: "0", // every call must reach the (swapped) body
+    MAL_TOKEN_STORE: join(tmpdir(), `mal-mcp-check-spec-${randomUUID()}.json`),
+  });
+  const server = buildServer(config, createLogger("silent"));
+  const client = new Client({ name: "check-spec", version: "0" });
+  const [a, b] = InMemoryTransport.createLinkedPair();
+  await Promise.all([server.connect(b), client.connect(a)]);
+  const internal = new Set<string>();
+  for (const tool of (await client.listTools()).tools) {
+    if (NOT_TENRAI.test(tool.name)) continue;
+    const required = (tool.inputSchema as { required?: string[] }).required ?? [];
+    const args = { ...(required.includes("id") ? { id: 1 } : {}), ...ARGS[tool.name] };
+    fetched.clear();
+    await client.callTool({ name: tool.name, arguments: args });
+    for (const route of [...fetched]) {
+      const schema = spec.paths[route]!.get.responses["200"]!.content["application/json"]!.schema;
+      for (const path of leaves(sample(schema, ""))) {
+        if (path[0] === "pagination") continue; // page info, not data a shaper reads
+        const original = path.reduce<unknown>(
+          (o, k) => (o as Record<string | number, unknown>)[k],
+          sample(schema, ""),
+        );
+        for (const value of typeof original === "number" ? EDGE_NUMBERS : EDGE_STRINGS) {
+          override = { route, path, value };
+          edgeCalls += 1;
+          const r = await client.callTool({ name: tool.name, arguments: args });
+          const problem = (r._meta as Record<string, { type?: string }> | undefined)?.[
+            "io.github.Grinv.mal-mcp/problem"
+          ];
+          if (problem?.type?.endsWith("#internal")) {
+            internal.add(`${tool.name}: ${route} ${path.join(".")} = ${JSON.stringify(value)}`);
+          }
+        }
+      }
+    }
+  }
+  override = undefined;
+  await client.close();
+  await server.close();
+  for (const i of internal) failures.push(`upstream value reported as internal — ${i}`);
+}
+
 for (const path of unmatched)
   failures.push(`a tool requested ${path}, which the spec doesn't have`);
 
@@ -371,7 +450,9 @@ if (notes.length) {
   console.log(`Declared but not sent by that endpoint (expected unless a shaper reads it there):`);
   for (const n of [...new Set(notes)].sort()) console.log(`  ${n}`);
 }
-console.log(`\nBehavioural pass: ${nullFields} nullable fields exercised.`);
+console.log(
+  `\nBehavioural pass: ${nullFields} nullable fields exercised; ${edgeCalls} edge-value calls.`,
+);
 if (failures.length) {
   console.error(`\n${failures.length} problem(s):`);
   for (const f of failures) console.error(`  ${f}`);
