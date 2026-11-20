@@ -252,7 +252,8 @@ node scripts/decode-stack.ts dist/index.js.map < stderr.log
 
 No sourcemap ships: the `.mcpb` excludes it anyway, and it would double the
 npm tarball. This holds because `release.yml` builds and publishes from the
-tag in CI (`npm ci`, `npm run build`), not from a local tree.
+tag in CI (`npm ci`, `npm run build`), not from a local tree. Never publish a
+hand-built `dist/`.
 
 ## Testing the live/published server
 
