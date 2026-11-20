@@ -236,7 +236,9 @@ const MalListNodeSchema = z.looseObject({
 });
 
 const MalListResponseSchema = z.looseObject({
-  data: opt(lenientArray(MalListNodeSchema)),
+  // Required: MAL always sends `data` (an empty list is `[]`), so a 200 without it — an error
+  // envelope, a proxy's JSON page — is bad_response, not an empty list.
+  data: lenientArray(MalListNodeSchema),
   paging: z.object({ next: z.string().optional(), previous: z.string().optional() }).optional(),
 });
 

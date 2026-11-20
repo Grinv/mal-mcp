@@ -525,6 +525,52 @@ test("an unreadable token response during refresh does not discard the stored re
   }
 });
 
+// RFC 6749 §5.2: only `invalid_grant` says the refresh token is dead. `invalid_client` (a wrong
+// or rotated MAL_CLIENT_ID) is about the app: fix the env var and the stored token still works.
+test("invalid_client during refresh keeps the stored refresh token", async (t) => {
+  const storePath = tempStorePath("refresh-invalid-client");
+  rmSync(storePath, { force: true });
+  const config = loadConfig({
+    MAL_ACCESS_TOKEN: "old",
+    MAL_CLIENT_ID: "wrong",
+    MAL_REFRESH_TOKEN: "still-good",
+  });
+  const store = new TokenStore(storePath, silentLogger());
+  store.save({ accessToken: "old", refreshToken: "still-good", expiresAt: 0 });
+  installFetch(
+    t,
+    mockFetch((url) =>
+      url.includes("/oauth2/token")
+        ? jsonResponse(
+            { error: "invalid_client", message: "Client authentication failed" },
+            { status: 401 },
+          )
+        : jsonResponse({ error: "unauthorized" }, { status: 401 }),
+    ),
+  );
+  try {
+    await assert.rejects(() => new MalClient(config, silentLogger(), store).getMyUserInfo());
+    const persisted = JSON.parse(readFileSync(storePath, "utf8")) as TokenState;
+    assert.equal(persisted.refreshToken, "still-good");
+  } finally {
+    rmSync(storePath, { force: true });
+  }
+});
+
+// MAL always sends `data` on a list page (an empty list is `[]`): a 200 without it is an error
+// envelope or a proxy page, not a user with an empty list.
+test("a personal list page without data is bad_response, not an empty list", async (t) => {
+  installFetch(
+    t,
+    mockFetch(() => jsonResponse({ error: "something" })),
+  );
+  const client = new MalClient(loadConfig({ MAL_ACCESS_TOKEN: "tok" }), silentLogger());
+  await assert.rejects(
+    () => client.getMyAnimeList({}),
+    (err: unknown) => err instanceof ApiError && err.code === "bad_response",
+  );
+});
+
 describe("token store shared by several server processes", () => {
   // Each MCP client runs its own server process, and they all share one token file. MAL rotates
   // the refresh token on every use, so a process still holding the old one is holding a dead one.

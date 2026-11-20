@@ -29,11 +29,12 @@ export interface ToolResult {
  * The data goes out in its wire form, JSON round-tripped once here, so an absent field is absent
  * in `structuredContent` too, not a key holding `undefined`: a shaper just leaves it unset. */
 export function jsonResult(structured: Record<string, unknown>, notes: CallNotes = {}): ToolResult {
-  const wire = JSON.parse(JSON.stringify(structured)) as Record<string, unknown>;
-  const data = hasNotes(notes) ? { ...wire, notice: noticeText(notes) } : wire;
+  const data = hasNotes(notes) ? { ...structured, notice: noticeText(notes) } : structured;
+  // One serialization serves both: the text mirror, and (parsed back) the wire-form data.
+  const text = JSON.stringify(data);
   return {
-    content: [{ type: "text", text: JSON.stringify(data) }],
-    structuredContent: data,
+    content: [{ type: "text", text }],
+    structuredContent: JSON.parse(text) as Record<string, unknown>,
     ...(hasNotes(notes) ? { _meta: noticeMeta(notes) } : {}),
   };
 }

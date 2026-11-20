@@ -46,3 +46,23 @@ test("lenientDate reads an unparseable date as absent instead of failing", () =>
     "2024-01-02T00:00:00+00:00",
   );
 });
+
+// A dropped element counts once: the bad entries nested inside it must not be counted too
+// (they used to be — `dropped: 3` for one entry left out).
+test("lenientArray counts a dropped element once, not its nested drops", () => {
+  const entry = z.looseObject({
+    mal_id: z.int().positive(),
+    genres: opt(lenientArray(z.looseObject({ name: z.string() }))),
+  });
+  const notes: CallNotes = {};
+  const out = callNotes.run(notes, () =>
+    lenientArray(entry).parse([{ mal_id: 1 }, { genres: [{ name: 5 }, { name: 6 }] }]),
+  );
+  assert.equal(out.length, 1);
+  assert.deepEqual(notes, { dropped: 1 });
+
+  // A kept element's own nested drops do count.
+  const kept: CallNotes = {};
+  callNotes.run(kept, () => lenientArray(entry).parse([{ mal_id: 1, genres: [{ name: 5 }] }]));
+  assert.deepEqual(kept, { dropped: 1 });
+});

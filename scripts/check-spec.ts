@@ -267,13 +267,10 @@ for (const [name, path, list] of RAW_SOURCES) {
   else if (!spec.paths[path])
     failures.push(`RAW_SOURCES names ${path}, which the spec doesn't have`);
   else {
-    const data = name === "rawPaginationSchema" ? responseBody(path).props.pagination : undefined;
-    compareType(
-      checker.getTypeFromTypeNode(decl.type),
-      data ?? responseData(path, list),
-      name,
-      path,
-    );
+    const pagination = name === "rawPaginationSchema";
+    const data = pagination ? responseBody(path).props.pagination : responseData(path, list);
+    if (pagination && !data) failures.push(`the spec's ${path} response has no pagination`);
+    else compareType(checker.getTypeFromTypeNode(decl.type), data, name, path);
   }
 }
 

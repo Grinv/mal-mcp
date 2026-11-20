@@ -12,7 +12,7 @@
 // schemas are never advertised to MCP clients, so .transform()/.catch() are fine here — unlike in
 // format.schemas.ts.
 import { z } from "zod";
-import { note } from "./notes.ts";
+import { callNotes, note, type CallNotes } from "./notes.ts";
 
 /** An optional upstream field; an explicit null reads as absent. */
 export function opt<T extends z.ZodType>(schema: T) {
@@ -22,16 +22,24 @@ export function opt<T extends z.ZodType>(schema: T) {
     .optional();
 }
 
-const DROPPED = Symbol("dropped");
-
 /** An array whose invalid elements are left out instead of failing the whole response; how many
- *  is noted on the call (lib/notes.ts), so the agent learns the result is incomplete. */
+ *  is noted on the call (lib/notes.ts), so the agent learns the result is incomplete. Each element
+ *  parses in its own notes record, kept only if the element is: a dropped element counts once,
+ *  not once more for every bad entry nested inside it. (Typed by its element's input and output,
+ *  which z.array(z.unknown()) alone would erase for check-spec and the shapers.) */
 export function lenientArray<T extends z.ZodType>(item: T) {
-  return z.array(item.catch(DROPPED as never)).transform((items) => {
-    const kept = (items as unknown[]).filter((i) => i !== DROPPED) as z.output<T>[];
+  return z.array(z.unknown()).transform((items) => {
+    const kept: z.output<T>[] = [];
+    for (const element of items) {
+      const own: CallNotes = {};
+      const result = callNotes.run(own, () => item.safeParse(element));
+      if (!result.success) continue;
+      kept.push(result.data);
+      note(own);
+    }
     if (kept.length < items.length) note({ dropped: items.length - kept.length });
     return kept;
-  });
+  }) as unknown as z.ZodType<z.output<T>[], z.input<T>[]>;
 }
 
 /** An ISO date-time that is display-only: unparseable reads as absent. */

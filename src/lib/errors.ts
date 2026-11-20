@@ -63,6 +63,8 @@ export interface ApiErrorOptions {
   message: string;
   /** The upstream's own stated reason (e.g. Tenrai's JSON `message`), unredacted. */
   upstreamReason?: string;
+  /** The upstream's machine-readable error code, e.g. OAuth's `error: "invalid_grant"`. */
+  upstreamError?: string;
   status?: number;
   /** Override KIND[code].transient for one occurrence. */
   retryable?: boolean;
@@ -76,6 +78,7 @@ export class ApiError extends Error {
   readonly retryable: boolean;
   readonly hint: ApiErrorHint | undefined;
   readonly upstreamReason: string | undefined;
+  readonly upstreamError: string | undefined;
 
   constructor(opts: ApiErrorOptions) {
     super(opts.message, opts.cause === undefined ? undefined : { cause: opts.cause });
@@ -85,6 +88,7 @@ export class ApiError extends Error {
     this.retryable = opts.retryable ?? KIND[opts.code].transient;
     this.hint = opts.hint;
     this.upstreamReason = opts.upstreamReason;
+    this.upstreamError = opts.upstreamError;
   }
 }
 

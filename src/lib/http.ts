@@ -183,6 +183,7 @@ export class HttpClient {
 // `message` is read; every other field is ignored.
 interface UpstreamErrorBody {
   message?: string;
+  error?: string;
 }
 
 async function toHttpError(res: Response): Promise<ApiError> {
@@ -194,7 +195,8 @@ async function toHttpError(res: Response): Promise<ApiError> {
     /* ignore body read errors */
   }
   // Prefer the structured `message`; fall back to the raw body for non-JSON (logs only).
-  const reason = parseErrorBody(raw)?.message || undefined;
+  const body = parseErrorBody(raw);
+  const reason = body?.message || undefined;
   const logged = reason ?? raw.slice(0, 500);
   const retryAfter = parseRetryAfter(res.headers.get("retry-after"));
   return new ApiError({
@@ -203,6 +205,7 @@ async function toHttpError(res: Response): Promise<ApiError> {
     message: `HTTP ${res.status} ${res.statusText}${logged ? `: ${logged}` : ""}`,
     // Only a structured reason reaches the agent; a raw body may be an HTML error page.
     ...(reason ? { upstreamReason: reason } : {}),
+    ...(body?.error ? { upstreamError: body.error } : {}),
     ...(retryAfter === undefined ? {} : { cause: { retryAfterMs: retryAfter } }),
   });
 }
@@ -215,6 +218,7 @@ function parseErrorBody(raw: string): UpstreamErrorBody | undefined {
     const rec = obj as Record<string, unknown>;
     return {
       message: typeof rec.message === "string" ? rec.message : undefined,
+      error: typeof rec.error === "string" ? rec.error : undefined,
     };
   } catch {
     return undefined; // not JSON — caller falls back to the raw body
