@@ -63,3 +63,17 @@ test("the window counts from the oldest request still inside it", async () => {
   const elapsed = Date.now() - start;
   assert.ok(elapsed >= 190 && elapsed < 245, `4th should go at ~200ms, went at ${elapsed}ms`);
 });
+
+test("a waiter cancelled in the queue gives its turn away unused", async () => {
+  const limiter = new RateLimiter(50);
+  await limiter.acquire(); // the next acquisition must wait ~50ms
+  const cancelled = new AbortController();
+  const queued = limiter.acquire(cancelled.signal);
+  cancelled.abort();
+  await queued; // its turn passes at once instead of waiting out the interval
+  const start = Date.now();
+  await limiter.acquire();
+  // The cancelled turn recorded no slot, so this one waits only what remains of the first
+  // interval, not a second one on top.
+  assert.ok(Date.now() - start < 70, `expected one interval at most, got ${Date.now() - start}ms`);
+});

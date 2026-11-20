@@ -28,6 +28,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Stop a cancelled tool call's Tenrai requests, retries and rate-limit queue wait, so it no longer delays the calls after it.
 - Fall back to the official MAL API (or a recent cached copy) when Tenrai's data no longer matches its expected shape, instead of reporting an internal error.
 - Stop serving a cached anime, manga, character, person or other entry after Tenrai answered that it no longer exists (or that the request was invalid): an old copy now stands in only while Tenrai can't answer, and for at most a day past its expiry.
 

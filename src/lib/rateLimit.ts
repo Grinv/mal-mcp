@@ -33,20 +33,26 @@ export class RateLimiter {
     this.#maxWindowMs = rules.reduce((max, r) => Math.max(max, r.windowMs), 0);
   }
 
-  /** Resolves when the caller is allowed to proceed. */
-  acquire(): Promise<void> {
+  /** Resolves when the caller is allowed to proceed. A caller whose `signal` aborts while it
+   *  waits gives its turn away unused: no slot is recorded and the next waiter moves up. (The
+   *  caller stops waiting through its own raceAbort; this only keeps the turn from being spent.) */
+  acquire(signal?: AbortSignal): Promise<void> {
     const prev = this.#tail;
     const { promise, resolve: release } = Promise.withResolvers<void>();
     this.#tail = promise;
 
     return prev.then(async () => {
-      const wait = this.#delayUntilAllowed();
-      if (wait > 0) await delay(wait);
-      const now = Date.now();
-      this.#lastStart = now;
-      this.#record(now);
-      // Release the next waiter's gate; the spacing above keeps them in line.
-      release();
+      try {
+        const wait = this.#delayUntilAllowed();
+        if (wait > 0 && !signal?.aborted) await delay(wait, signal);
+        if (signal?.aborted) return;
+        const now = Date.now();
+        this.#lastStart = now;
+        this.#record(now);
+      } finally {
+        // Release the next waiter's gate; the spacing above keeps them in line.
+        release();
+      }
     });
   }
 
@@ -73,6 +79,15 @@ export class RateLimiter {
   }
 }
 
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+/** Waits `ms`, or less if `signal` aborts first (resolving, not rejecting: acquire() checks). */
+function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done, { once: true });
+    function done(): void {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    }
+  });
 }

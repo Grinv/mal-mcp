@@ -36,6 +36,7 @@ test("retryable and outage follow each code's kind", () => {
     "not_found",
     "not_modified",
     "bad_request",
+    "cancelled",
     "unknown",
   ] as const) {
     assert.deepEqual(kind(code), { retryable: false, outage: false }, code);

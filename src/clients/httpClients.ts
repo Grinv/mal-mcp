@@ -33,7 +33,7 @@ export function withThrottle(
   rules: RateRule[] = [],
 ): Pick<HttpClientOptions, "beforeRequest"> {
   const limiter = new RateLimiter(minIntervalMs, rules);
-  return { beforeRequest: () => limiter.acquire() };
+  return { beforeRequest: (signal) => limiter.acquire(signal) };
 }
 
 /** Serialize a plain object to application/x-www-form-urlencoded, skipping nullish values.

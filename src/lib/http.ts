@@ -2,6 +2,7 @@
 // with exponential backoff (honoring Retry-After), a default User-Agent, and
 // uniform mapping of failures to ApiError.
 import { ApiError, classifyStatus } from "./errors.ts";
+import { callSignal, cancelledError, raceAbort } from "./cancel.ts";
 import type { Logger } from "./logger.ts";
 import { USER_AGENT } from "../version.ts";
 
@@ -24,7 +25,8 @@ export interface HttpClientOptions {
   timeoutMs?: number;
   retries?: number;
   /** Called before each request; lets callers throttle (rate limiting). */
-  beforeRequest?: () => Promise<void> | void;
+  /** Gate before each attempt (e.g. a rate limiter); `signal` aborts the wait. */
+  beforeRequest?: (signal?: AbortSignal) => Promise<void>;
 }
 
 const MAX_BACKOFF_MS = 8000;
@@ -42,12 +44,15 @@ export class HttpClient {
 
   async requestJson<T>(path: string, options: RequestOptions = {}): Promise<T> {
     const url = this.#buildUrl(path, options.query);
+    // An explicit signal, else the current tool call's (lib/cancel.ts).
+    const signal = options.signal ?? callSignal.getStore();
+    options = { ...options, signal };
     const retries = options.retries ?? this.#opts.retries ?? 2;
     const timeoutMs = options.timeoutMs ?? this.#opts.timeoutMs ?? 15000;
 
     let attempt = 0;
     for (;;) {
-      if (this.#opts.beforeRequest) await this.#opts.beforeRequest();
+      if (this.#opts.beforeRequest) await raceAbort(this.#opts.beforeRequest(signal), signal);
       try {
         return await this.#once<T>(url, options, timeoutMs);
       } catch (err) {
@@ -57,7 +62,7 @@ export class HttpClient {
         this.#opts.logger.debug(
           `retrying ${url} after ${backoff}ms (attempt ${attempt + 1}/${retries}, ${apiErr.code})`,
         );
-        await delay(backoff);
+        await raceAbort(delay(backoff), signal);
         attempt += 1;
       }
     }
@@ -79,15 +84,7 @@ export class HttpClient {
     // settles as soon as the response *headers* arrive, so a stalled body stream aborts later,
     // through a different await.
     const abortError = (err: unknown): ApiError => {
-      if (options.signal?.aborted) {
-        // Caller cancelled — propagate as a non-retryable abort.
-        return new ApiError({
-          code: "network",
-          message: "Request aborted by caller",
-          retryable: false,
-          cause: err,
-        });
-      }
+      if (options.signal?.aborted) return cancelledError();
       if (controller.signal.aborted) {
         return new ApiError({
           code: "timeout",

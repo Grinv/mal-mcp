@@ -3,6 +3,7 @@
 // max size) so they can be served as a stale fallback when the upstream is down.
 import { isOutage } from "./errors.ts";
 import { callNotes, note, type CallNotes } from "./notes.ts";
+import { callSignal, raceAbort } from "./cancel.ts";
 
 // How long past expiry an entry may still stand in during an outage: a day-old anime page beats
 // an error, but the cache must not resurrect arbitrarily old data in a long-running server.
@@ -57,7 +58,7 @@ export class TtlCache<T> {
   async wrap(key: string, compute: () => Promise<T>): Promise<T> {
     const hit = this.#fresh(key);
     if (hit) return replay(hit);
-    return replay(await this.#dedupe(key, compute));
+    return replay(await raceAbort(this.#dedupe(key, compute), callSignal.getStore()));
   }
 
   /**
@@ -70,7 +71,7 @@ export class TtlCache<T> {
     const hit = this.#fresh(key);
     if (hit) return replay(hit);
     try {
-      return replay(await this.#dedupe(key, compute));
+      return replay(await raceAbort(this.#dedupe(key, compute), callSignal.getStore()));
     } catch (err) {
       const stale = isOutage(err) ? this.#stale(key) : undefined;
       if (!stale) throw err;
@@ -101,8 +102,10 @@ export class TtlCache<T> {
     const inFlight = this.#pending.get(key);
     if (inFlight) return inFlight;
     const notes: CallNotes = {};
-    const promise = callNotes
-      .run(notes, compute)
+    // Shared by every waiter, so no single caller's cancellation may abort it; each waiter
+    // stops waiting on its own (raceAbort above), and a finished fetch still gets cached.
+    const promise = callSignal
+      .run(undefined, () => callNotes.run(notes, compute))
       .then((value) => {
         if (!notes.fallback) this.set(key, value, notes);
         return { value, notes };

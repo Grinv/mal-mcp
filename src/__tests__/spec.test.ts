@@ -7,6 +7,7 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { defineTool, registerTools } from "../tools/spec.ts";
 import { note } from "../lib/notes.ts";
+import { callSignal } from "../lib/cancel.ts";
 import { ToolError } from "../lib/errors.ts";
 import { silentLogger } from "./helpers.ts";
 
@@ -65,4 +66,18 @@ test("a thrown ToolError becomes an isError result the model reads", async () =>
   const r = await client.callTool({ name: "t", arguments: {} });
   assert.equal(r.isError, true);
   assert.equal((r.content as { text: string }[])[0]!.text, "Provide a field.");
+});
+
+test("the client cancelling a call aborts the handler's call signal", async () => {
+  const { promise: aborted, resolve: sawAbort } = Promise.withResolvers<boolean>();
+  const client = await connect(async () => {
+    const signal = callSignal.getStore()!;
+    signal.addEventListener("abort", () => sawAbort(true), { once: true });
+    return new Promise<Record<string, unknown>>(() => {}); // never answers
+  });
+  const controller = new AbortController();
+  const call = client.callTool({ name: "t", arguments: {} }, { signal: controller.signal });
+  setTimeout(() => controller.abort(), 10);
+  await assert.rejects(call);
+  assert.equal(await aborted, true);
 });

@@ -135,6 +135,12 @@ npm run check:api      # live upstream health-check (network)
     the problem itself goes in `_meta["io.github.Grinv.mal-mcp/problem"]`
     (never `structuredContent`). Each problem type has a section in
     [docs/errors.md](docs/errors.md) (a test keeps them in step).
+- Cancellation needs no plumbing: `registerTools()` also runs each call inside
+  lib/cancel.ts's `callSignal` (the SDK's `ctx.mcpReq.signal`), and
+  `HttpClient` reads it, so a cancelled call's requests, retry backoff and
+  rate-limit queue wait all stop (`cancelled`: never retried, never an
+  outage). Work other callers share — TtlCache's deduped fetch — runs under no
+  caller's signal; each waiter stops waiting via `raceAbort()` instead.
 - Degraded data is never silent. Wherever it happens — a stale cache serve
   (`TtlCache`), an official-API fallback (`withFallback`), a malformed entry
   dropped (`#list`, `mapLenient`) — call `note()` (lib/notes.ts); the

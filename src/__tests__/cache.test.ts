@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { TtlCache } from "../lib/cache.ts";
 import { ApiError } from "../lib/errors.ts";
 import { callNotes, note, type CallNotes } from "../lib/notes.ts";
+import { callSignal } from "../lib/cancel.ts";
 
 const outage = () => new ApiError({ code: "server_error", message: "upstream down" });
 
@@ -208,4 +209,26 @@ test("a stale serve notes its age, and every deduped waiter gets the notes", asy
     callNotes.run(y, () => cache.wrapStaleOnError("d", compute)),
   ]);
   assert.deepEqual([x, y], [{ dropped: 1 }, { dropped: 1 }]);
+});
+
+test("one waiter cancelling stops only its own wait, not the shared fetch", async () => {
+  const cache = new TtlCache<number>(60_000);
+  const { promise: gate, resolve: open } = Promise.withResolvers<void>();
+  let fetchSignal: AbortSignal | undefined;
+  const compute = async () => {
+    fetchSignal = callSignal.getStore(); // what HttpClient would read
+    await gate;
+    return 7;
+  };
+  const cancelled = new AbortController();
+  const a = callSignal.run(cancelled.signal, () => cache.wrapStaleOnError("k", compute));
+  const b = callSignal.run(new AbortController().signal, () =>
+    cache.wrapStaleOnError("k", compute),
+  );
+  cancelled.abort();
+  await assert.rejects(a, (err: unknown) => err instanceof ApiError && err.code === "cancelled");
+  open();
+  assert.equal(await b, 7);
+  assert.equal(fetchSignal, undefined, "the shared fetch runs under no caller's signal");
+  assert.equal(cache.get("k"), 7);
 });

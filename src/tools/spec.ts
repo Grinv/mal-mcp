@@ -10,6 +10,7 @@ import { z } from "zod";
 import type { McpServer, ToolAnnotations } from "@modelcontextprotocol/server";
 import type { Logger } from "../lib/logger.ts";
 import { callNotes, type CallNotes } from "../lib/notes.ts";
+import { callSignal } from "../lib/cancel.ts";
 import { jsonResult } from "../lib/result.ts";
 import { guard } from "./guard.ts";
 
@@ -55,10 +56,12 @@ export function registerTools(
         outputSchema: withNotice(tool.outputSchema),
         annotations: tool.annotations,
       },
-      (args: unknown) =>
+      (args: unknown, ctx: { mcpReq: { signal: AbortSignal } }) =>
         guard(async () => {
           const notes: CallNotes = {};
-          const data = await callNotes.run(notes, () => tool.handler(args));
+          const data = await callSignal.run(ctx.mcpReq.signal, () =>
+            callNotes.run(notes, () => tool.handler(args)),
+          );
           return jsonResult(data, notes);
         }, logger),
     );

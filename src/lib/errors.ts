@@ -14,6 +14,7 @@ export type ApiErrorCode =
   | "server_error" // 5xx — upstream broke
   | "network" // connection failed
   | "timeout" // request aborted by our timeout
+  | "cancelled" // the client cancelled the tool call (lib/cancel.ts)
   | "bad_request" // 400/405/422 — malformed or unsupported request
   | "bad_response" // a success status with a body we can't use (invalid JSON, no data, wrong shape)
   | "unknown"; // any other upstream status
@@ -38,6 +39,8 @@ const KIND: Record<ApiErrorCode, { transient: boolean; outage: boolean }> = {
   server_error: { transient: true, outage: true },
   network: { transient: true, outage: true },
   timeout: { transient: true, outage: true },
+  // The caller's own decision: never retried, never covered by the fallback or a cached copy.
+  cancelled: { transient: false, outage: false },
   bad_request: { transient: false, outage: false },
   // A CDN or maintenance page behind a 200 won't change on an immediate retry, but the API
   // itself wasn't reached: an outage wearing a success status.

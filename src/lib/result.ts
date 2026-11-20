@@ -122,6 +122,7 @@ const PROBLEMS: Record<ProblemCode, { title: string; advice?: string }> = {
     advice: "Check connectivity.",
   },
   timeout: { title: "The upstream request timed out" },
+  cancelled: { title: "The request was cancelled" },
   bad_request: { title: "The request was rejected as invalid" },
   bad_response: { title: "The upstream service returned an unreadable response" },
   unknown: { title: "Unexpected error talking to the upstream service" },

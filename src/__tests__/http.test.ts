@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { HttpClient } from "../lib/http.ts";
 import { ApiError } from "../lib/errors.ts";
+import { callSignal } from "../lib/cancel.ts";
 import { silentLogger, jsonResponse, mockFetch, installFetch } from "./helpers.ts";
 
 function client(extra: { retries?: number; timeoutMs?: number } = {}): HttpClient {
@@ -173,7 +174,8 @@ test("a caller abort is propagated as a non-retryable error (no retries)", async
   setTimeout(() => controller.abort(), 5);
   await assert.rejects(
     () => p,
-    (err: unknown) => err instanceof ApiError && err.code === "network" && err.retryable === false,
+    (err: unknown) =>
+      err instanceof ApiError && err.code === "cancelled" && err.retryable === false,
   );
   assert.equal(mock.calls.length, 1); // not retried
 });
@@ -225,9 +227,9 @@ test("a caller abort during the body read stays non-retryable", { timeout: 5000 
       }),
     (err: unknown) => {
       assert.ok(err instanceof ApiError);
-      assert.equal(err.code, "network");
+      assert.equal(err.code, "cancelled");
       assert.equal(err.retryable, false);
-      assert.equal(err.message, "Request aborted by caller");
+      assert.equal(err.message, "Request cancelled by the caller");
       return true;
     },
   );
@@ -266,3 +268,31 @@ test(
     assert.deepEqual(await pending, { ok: true });
   },
 );
+
+// No client method passes a signal: the tool call's own (lib/cancel.ts) reaches every request.
+test("the current tool call's signal aborts its request, and its retry backoff", async (t) => {
+  const hanging = mockFetch(
+    (_url, init) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () =>
+          reject(new DOMException("aborted", "AbortError")),
+        );
+      }),
+  );
+  installFetch(t, hanging);
+  const call = new AbortController();
+  const p = callSignal.run(call.signal, () => client().getJson("x"));
+  setTimeout(() => call.abort(), 5);
+  await assert.rejects(p, (err: unknown) => err instanceof ApiError && err.code === "cancelled");
+
+  // A 503 schedules a retry; cancelling during the backoff ends it without a second request.
+  const failing = mockFetch(() => jsonResponse({}, { status: 503 }));
+  installFetch(t, failing);
+  const call2 = new AbortController();
+  const started = Date.now();
+  const p2 = callSignal.run(call2.signal, () => client({ retries: 2 }).getJson("x"));
+  setTimeout(() => call2.abort(), 20);
+  await assert.rejects(p2, (err: unknown) => err instanceof ApiError && err.code === "cancelled");
+  assert.equal(failing.calls.length, 1);
+  assert.ok(Date.now() - started < 400, "stopped during the ~500ms backoff");
+});
