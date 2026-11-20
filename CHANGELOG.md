@@ -6,6 +6,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- Install with no runtime dependencies: `@modelcontextprotocol/server` and `zod` are bundled into `dist/index.js`, so `npx` fetches only the package itself.
+- Build with tsdown instead of tsup.
+- Bump `@modelcontextprotocol/server` to 2.4.0.
+
 ## [0.11.0] - 2026-10-22
 
 ### Changed

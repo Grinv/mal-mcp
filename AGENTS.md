@@ -63,7 +63,8 @@ scripts/          # dev tooling, .ts run directly by node (typechecked with src/
                   # run-tests.ts, check-api.ts, sync-version.ts,
                   # preversion-check.ts (npm version gate — see .agents/skills/release/SKILL.md),
                   # check-changelog-coverage.ts (see docs-consistency-check skill),
-                  # check-chainable-optional-fields.ts (see tool-description-check skill)
+                  # check-chainable-optional-fields.ts (see tool-description-check skill),
+                  # audit-bundle.ts (npm audit of the bundled packages; CI)
 .agents/skills/   # reusable agent workflows for this repo (e.g. live-audit/) —
                   # plain Markdown with a YAML frontmatter name/description,
                   # not tied to any one tool's orchestration features, per
@@ -79,7 +80,7 @@ scripts/          # dev tooling, .ts run directly by node (typechecked with src/
 ## Commands
 
 ```sh
-npm run build          # tsc --noEmit + tsup → dist/index.js (single ESM bundle)
+npm run build          # tsc --noEmit + tsdown → dist/index.js (single ESM bundle)
 npm test               # node:test over src/**/*.test.ts (native type stripping, no build)
 npm run test:coverage  # same, with coverage (gate: ~80%)
 npm run lint           # eslint
@@ -96,7 +97,7 @@ npm run check:api      # live upstream health-check (network)
   suite runs: no build step, so relative imports name the real `.ts` file and
   tsconfig's `erasableSyntaxOnly` rules out enums, namespaces and parameter
   properties. The code also relies on `URL.parse` and `Promise.withResolvers`
-  (22.x). tsup targets `node22`. `manifest.json`'s
+  (22.x). tsdown reads its target from `engines.node`. `manifest.json`'s
   `compatibility.runtimes.node` declares the same floor for `.mcpb` hosts
   (`manifest.test.ts` keeps it equal to `engines.node`). This floor covers
   `scripts/` too, not just `src/`. CI tests the exact floor (`"22.18.0"`)
@@ -105,7 +106,7 @@ npm run check:api      # live upstream health-check (network)
   the tested floor is declared, never an older version the code "should" run
   on: promising a version CI never runs is how the Node 20 floor drifted.
 - `npm run typecheck` (also the first step of `npm run build`) covers `src/`,
-  `scripts/`, `tsup.config.ts` and `eslint.config.js` (via `checkJs`; it stays
+  `scripts/`, `tsdown.config.ts` and `eslint.config.js` (via `checkJs`; it stays
   `.js` because ESLint loads a `.ts` config only through `jiti` or an unstable
   flag). tsconfig uses `"module": "node20"`, which implies the Node16
   resolution rules.

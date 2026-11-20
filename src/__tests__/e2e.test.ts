@@ -18,7 +18,7 @@ import { CACHE_HINT } from "../server.ts";
 // It guards the integration boundary that in-memory unit tests never touch — the
 // bundle must start, complete the initialize handshake, register every tool, run
 // self-contained (a non-inlined dep would crash the child with
-// ERR_MODULE_NOT_FOUND; see tsup.config.ts noExternal and bundle.test.ts), and
+// ERR_MODULE_NOT_FOUND; see tsdown.config.ts deps.onlyImport), and
 // shut down cleanly when signalled.
 const distPath = join(import.meta.dirname, "..", "..", "dist", "index.js");
 
