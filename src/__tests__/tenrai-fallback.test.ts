@@ -341,7 +341,7 @@ test("a 200 with no data on a by-id lookup reports the upstream, not a shaper cr
     (err: unknown) => {
       assert.ok(err instanceof ApiError);
       assert.equal(err.code, "bad_response");
-      assert.match(err.message, /no data for anime\/1\/characters/);
+      assert.match(err.message, /from anime\/1\/characters: data:/);
       return true;
     },
   );
@@ -364,7 +364,7 @@ test("an array endpoint (reviews) answering 200 with no data throws an ApiError,
     (err: unknown) => {
       assert.ok(err instanceof ApiError);
       assert.equal(err.code, "bad_response");
-      assert.match(err.message, /no data for anime\/1\/reviews/);
+      assert.match(err.message, /from anime\/1\/reviews: data:/);
       return true;
     },
   );

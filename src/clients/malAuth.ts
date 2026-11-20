@@ -3,6 +3,7 @@
 // login_mal/submit_mal_redirect PKCE flow. Split out of mal.ts, which composes an instance of
 // this alongside its own personal-list CRUD operations — this class owns nothing about anime
 // or manga, just "how do we get/keep a valid access token."
+import { z } from "zod";
 import { HttpClient } from "../lib/http.ts";
 import { formBody } from "./httpClients.ts";
 import { ApiError } from "../lib/errors.ts";
@@ -26,12 +27,11 @@ const REFRESH_SKEW_MS = 60_000;
 // the port and the PKCE verifier back the same session rather than at process exit.
 const LOGIN_TTL_MS = 10 * 60_000;
 
-interface TokenResponse {
-  access_token: string;
-  refresh_token?: string;
-  expires_in?: number;
-  token_type?: string;
-}
+const TokenResponseSchema = z.looseObject({
+  access_token: z.string(),
+  refresh_token: z.string().optional(),
+  expires_in: z.number().optional(),
+});
 
 function errMsg(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -205,13 +205,14 @@ export class MalAuthManager {
       client_id: this.#auth.clientId,
       refresh_token: refreshToken,
     });
-    let res: TokenResponse;
+    let res: z.output<typeof TokenResponseSchema>;
     try {
-      res = await this.#oauth.requestJson<TokenResponse>("token", {
+      res = await this.#oauth.requestJson("token", {
         method: "POST",
         body,
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         retries: 0,
+        schema: TokenResponseSchema,
       });
     } catch (err) {
       // MAL answers an expired or revoked refresh token with 400, which classifies as
@@ -383,11 +384,12 @@ export class MalAuthManager {
       code_verifier: pending.verifier,
       redirect_uri: pending.redirectUri,
     });
-    const res = await this.#oauth.requestJson<TokenResponse>("token", {
+    const res = await this.#oauth.requestJson("token", {
       method: "POST",
       body,
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       retries: 0,
+      schema: TokenResponseSchema,
     });
     this.#state = {
       accessToken: res.access_token,

@@ -8,8 +8,10 @@
 // Structurally implements ReadFallback (see clients/readFallback.ts) — neither module imports
 // the other. Deliberately separate from MalClient: that class is about OAuth-authenticated
 // personal-list reads/writes, this one needs no user token at all, just an app registration.
+import { z } from "zod";
 import { HttpClient } from "../lib/http.ts";
 import { ApiError } from "../lib/errors.ts";
+import { lenientArray, opt } from "../lib/upstream.ts";
 import { malApiHttpClient, withThrottle } from "./httpClients.ts";
 import {
   summarizeOfficialAnime,
@@ -18,13 +20,12 @@ import {
   summarizeOfficialAnimeDetailed,
   summarizeOfficialMangaDetailed,
   summarizeOfficialAnimeStatistics,
-  type OfficialAnimeNode,
-  type OfficialMangaNode,
-  type OfficialRecommendationEdge,
-  type OfficialAnimeStatistics,
+  officialAnimeNodeSchema,
+  officialMangaNodeSchema,
+  officialRecommendationEdgeSchema,
+  officialAnimeStatisticsSchema,
 } from "../lib/formatOfficial.ts";
 import type { Logger } from "../lib/logger.ts";
-import { note } from "../lib/notes.ts";
 import type { SeasonOrderBy, SortDir } from "./tenraiEnums.ts";
 import type { Config } from "../config.ts";
 
@@ -107,10 +108,29 @@ function pickMangaRankingType(p: RankingParams): string {
   return "all";
 }
 
+// A list page: `data` is required (a 200 without it is a bad_response at the boundary), a
+// malformed node is left out (lib/upstream.ts).
+function pageOf<T extends z.ZodType>(node: T) {
+  return z.looseObject({
+    data: lenientArray(z.looseObject({ node })),
+    paging: opt(z.looseObject({ next: opt(z.string()) })),
+  });
+}
+type PageSchema = z.ZodType<{
+  data: { node: { nsfw?: string | undefined } }[];
+  paging?: { next?: string | undefined } | undefined;
+}>;
+const ANIME_PAGE = pageOf(officialAnimeNodeSchema);
+const MANGA_PAGE = pageOf(officialMangaNodeSchema);
+const RECOMMENDATIONS = z.looseObject({
+  recommendations: opt(lenientArray(officialRecommendationEdgeSchema)),
+});
+const STATISTICS = z.looseObject({ statistics: opt(officialAnimeStatisticsSchema) });
+
 // MAL's own age-rating field: "white" = safe, "gray"/"black" = suggestive/explicit. Fail closed
 // (exclude unless explicitly "white") — this filter's only job is honoring an explicit
 // `sfw: true` request, so treating a missing/unexpected value as unsafe is the correct default.
-function isSfw(node: { nsfw?: string | null }): boolean {
+function isSfw(node: { nsfw?: string | undefined }): boolean {
   return node.nsfw === "white";
 }
 
@@ -176,41 +196,31 @@ export class OfficialReadsClient {
   }
 
   searchAnimeOfficial(p: OfficialSearchParams): Promise<Record<string, unknown>> {
-    return this.#list<OfficialAnimeNode>(
-      "anime",
-      ANIME_FIELDS,
-      { q: p.q },
-      p,
-      summarizeOfficialAnime,
-    );
+    return this.#list("anime", ANIME_FIELDS, { q: p.q }, p, ANIME_PAGE, summarizeOfficialAnime);
   }
 
   searchMangaOfficial(p: OfficialSearchParams): Promise<Record<string, unknown>> {
-    return this.#list<OfficialMangaNode>(
-      "manga",
-      MANGA_FIELDS,
-      { q: p.q },
-      p,
-      summarizeOfficialManga,
-    );
+    return this.#list("manga", MANGA_FIELDS, { q: p.q }, p, MANGA_PAGE, summarizeOfficialManga);
   }
 
   topAnimeOfficial(p: OfficialTopParams): Promise<Record<string, unknown>> {
-    return this.#list<OfficialAnimeNode>(
+    return this.#list(
       "anime/ranking",
       ANIME_FIELDS,
       { ranking_type: pickAnimeRankingType(p) },
       p,
+      ANIME_PAGE,
       summarizeOfficialAnime,
     );
   }
 
   topMangaOfficial(p: OfficialTopParams): Promise<Record<string, unknown>> {
-    return this.#list<OfficialMangaNode>(
+    return this.#list(
       "manga/ranking",
       MANGA_FIELDS,
       { ranking_type: pickMangaRankingType(p) },
       p,
+      MANGA_PAGE,
       summarizeOfficialManga,
     );
   }
@@ -220,11 +230,12 @@ export class OfficialReadsClient {
     season: string,
     p: OfficialSeasonParams,
   ): Promise<Record<string, unknown>> {
-    return this.#list<OfficialAnimeNode>(
+    return this.#list(
       `anime/season/${year}/${season}`,
       ANIME_FIELDS,
       { sort: pickSeasonSort(p) },
       p,
+      ANIME_PAGE,
       summarizeOfficialAnime,
     );
   }
@@ -241,42 +252,44 @@ export class OfficialReadsClient {
     if (!this.#clientId) {
       throw new ApiError({ code: "unauthorized", message: "MAL_CLIENT_ID not configured" });
     }
-    const res = await this.#http.getJson<{ recommendations?: OfficialRecommendationEdge[] }>(
-      `${kind}/${id}`,
-      { query: { fields: "recommendations" } },
-    );
+    const res = await this.#http.getJson(`${kind}/${id}`, {
+      query: { fields: "recommendations" },
+      schema: RECOMMENDATIONS,
+    });
     return summarizeOfficialRecommendations(kind, res.recommendations ?? []);
   }
 
   animeDetailsOfficial(id: number): Promise<Record<string, unknown>> {
-    return this.#details<OfficialAnimeNode>(
+    return this.#details(
       "anime",
       id,
       ANIME_DETAIL_FIELDS,
+      officialAnimeNodeSchema,
       summarizeOfficialAnimeDetailed,
     );
   }
 
   mangaDetailsOfficial(id: number): Promise<Record<string, unknown>> {
-    return this.#details<OfficialMangaNode>(
+    return this.#details(
       "manga",
       id,
       MANGA_DETAIL_FIELDS,
+      officialMangaNodeSchema,
       summarizeOfficialMangaDetailed,
     );
   }
 
-  async #details<T>(
+  async #details<S extends z.ZodType>(
     kind: "anime" | "manga",
     id: number,
     fields: string,
-    summarize: (node: T) => Record<string, unknown>,
+    schema: S,
+    summarize: (node: z.output<S>) => Record<string, unknown>,
   ): Promise<Record<string, unknown>> {
     if (!this.#clientId) {
       throw new ApiError({ code: "unauthorized", message: "MAL_CLIENT_ID not configured" });
     }
-    const res = await this.#http.getJson<T>(`${kind}/${id}`, { query: { fields } });
-    return summarize(res);
+    return summarize(await this.#http.getJson(`${kind}/${id}`, { query: { fields }, schema }));
   }
 
   // Anime-only — see summarizeOfficialAnimeStatistics's comment for why manga has no equivalent.
@@ -284,46 +297,38 @@ export class OfficialReadsClient {
     if (!this.#clientId) {
       throw new ApiError({ code: "unauthorized", message: "MAL_CLIENT_ID not configured" });
     }
-    const res = await this.#http.getJson<{ statistics?: OfficialAnimeStatistics }>(`anime/${id}`, {
+    const res = await this.#http.getJson(`anime/${id}`, {
       query: { fields: "statistics" },
+      schema: STATISTICS,
     });
     return summarizeOfficialAnimeStatistics(res.statistics);
   }
 
-  async #list<T extends { nsfw?: string | null }>(
+  async #list<S extends PageSchema, R>(
     path: string,
     fields: string,
     extraQuery: Record<string, string | undefined>,
     p: { limit?: number; page?: number; sfw?: boolean },
-    summarize: (node: T) => Record<string, unknown>,
-  ): Promise<Record<string, unknown>> {
+    schema: S,
+    summarize: (node: z.output<S>["data"][number]["node"]) => R,
+  ): Promise<{ results: R[]; page: { has_next_page: boolean } }> {
     if (!this.#clientId) {
       throw new ApiError({ code: "unauthorized", message: "MAL_CLIENT_ID not configured" });
     }
     const limit = p.limit ?? 25;
     // Official API paginates by offset, not by page number.
     const offset = ((p.page ?? 1) - 1) * limit;
-    const res = await this.#http.getJson<{
-      data: { node: T }[];
-      paging?: { next?: string };
-    }>(path, {
+    const res = await this.#http.getJson(path, {
       // Search and season hide every non-"white" (gray) entry unless `nsfw=true` is sent —
       // verified live: 57 vs 90 results for "kanojo", 298 vs 345 for 2024 spring. Without it the
       // fallback would be quietly narrower than Tenrai, which includes NSFW unless `sfw` is set.
       query: { ...extraQuery, limit, offset, fields, nsfw: p.sfw ? undefined : "true" },
+      schema,
     });
     // Client-side nsfw exclusion (see isSfw) still backstops an explicit `sfw: true`: ranking
     // ignores the `nsfw` param and always includes gray entries (verified live). Filtering after
     // the page is fetched means a filtered page can come back shorter than `limit` even when more
     // results exist upstream — an accepted degraded-mode trade-off.
-    if (!Array.isArray(res.data)) {
-      // Same reasoning as tenrai.ts's #list guard: a 200 with no `data` array must surface as an
-      // upstream failure, not as "res.data.filter is not a function" reaching the agent.
-      throw new ApiError({
-        code: "bad_response",
-        message: `Upstream returned a response with no data for ${path}`,
-      });
-    }
     const nodes = p.sfw ? res.data.filter((d) => isSfw(d.node)) : res.data;
     if (nodes.length < res.data.length) {
       // Say so in the log: an all-filtered page is indistinguishable from a genuinely empty
@@ -333,18 +338,9 @@ export class OfficialReadsClient {
         `sfw filter dropped ${res.data.length - nodes.length} of ${res.data.length} ${path} results`,
       );
     }
-    // One malformed node shouldn't fail the whole page — see tenrai.ts's #list for the
-    // same reasoning (a single item missing a required output field would otherwise
-    // take out every other result in the response).
-    const results: Record<string, unknown>[] = [];
-    for (const d of nodes) {
-      try {
-        results.push(summarize(d.node));
-      } catch (err) {
-        this.#logger.warn(`dropping malformed ${path} list item`, err);
-        note({ dropped: 1 });
-      }
-    }
-    return { results, page: { has_next_page: Boolean(res.paging?.next) } };
+    return {
+      results: nodes.map((d) => summarize(d.node)),
+      page: { has_next_page: Boolean(res.paging?.next) },
+    };
   }
 }

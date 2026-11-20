@@ -1,12 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import * as O from "../lib/formatOfficial.ts";
 import {
-  summarizeOfficialAnime,
-  summarizeOfficialAnimeDetailed,
-  summarizeOfficialAnimeStatistics,
-  summarizeOfficialManga,
-  summarizeOfficialMangaDetailed,
-  summarizeOfficialRecommendations,
   ANIME_LIST_FALLBACK_GAPS,
   ANIME_DETAIL_FALLBACK_GAPS_FULL,
   MANGA_DETAIL_FALLBACK_GAPS_FULL,
@@ -17,8 +12,29 @@ import {
   OFFICIAL_RATING,
   type OfficialAnimeNode,
   type OfficialMangaNode,
-  type OfficialAnimeStatistics,
 } from "../lib/formatOfficial.ts";
+import { lenientArray } from "../lib/upstream.ts";
+
+// As officialReads.ts runs them: raw JSON read through the input schema, shaped, in wire form
+// (an unset field is absent) — see format.test.ts.
+const wire = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
+const summarizeOfficialAnime = (raw: unknown) =>
+  wire(O.summarizeOfficialAnime(O.officialAnimeNodeSchema.parse(raw)));
+const summarizeOfficialAnimeDetailed = (raw: unknown) =>
+  wire(O.summarizeOfficialAnimeDetailed(O.officialAnimeNodeSchema.parse(raw)));
+const summarizeOfficialManga = (raw: unknown) =>
+  wire(O.summarizeOfficialManga(O.officialMangaNodeSchema.parse(raw)));
+const summarizeOfficialMangaDetailed = (raw: unknown) =>
+  wire(O.summarizeOfficialMangaDetailed(O.officialMangaNodeSchema.parse(raw)));
+const summarizeOfficialAnimeStatistics = (raw: unknown) =>
+  wire(O.summarizeOfficialAnimeStatistics(O.officialAnimeStatisticsSchema.parse(raw)));
+const summarizeOfficialRecommendations = (kind: "anime" | "manga", raw: unknown) =>
+  wire(
+    O.summarizeOfficialRecommendations(
+      kind,
+      lenientArray(O.officialRecommendationEdgeSchema).parse(raw),
+    ),
+  );
 import {
   animeSummarySchema,
   animeDetailSchema,
@@ -68,7 +84,7 @@ test("summarizeOfficialManga drops author entries with neither a first nor last 
 // claim is missing really is present — so prose and behavior can't silently drift apart the
 // way get_anime_schedule's `broadcast` promise once did (see AGENTS.md, 2026-07-29).
 
-const fullAnimeNode: OfficialAnimeNode = {
+const fullAnimeNode = {
   id: 1,
   title: "T",
   alternative_titles: { en: "TE", ja: "TJ", synonyms: ["Alt Title"] },
@@ -122,7 +138,7 @@ test("summarizeOfficialAnimeDetailed populates every field except ANIME_DETAIL_F
   assert.equal(s["broadcast"], "Fridays at 23:00 (JST)");
 });
 
-const fullMangaNode: OfficialMangaNode = {
+const fullMangaNode = {
   id: 1,
   title: "T",
   alternative_titles: { en: "TE", ja: "TJ", synonyms: ["Alt Title"] },
@@ -171,7 +187,7 @@ test("summarizeOfficialMangaDetailed populates every field except themes/demogra
 });
 
 test("summarizeOfficialAnimeStatistics populates every anime-relevant field except ANIME_STATISTICS_FALLBACK_GAPS", () => {
-  const fullStats: OfficialAnimeStatistics = {
+  const fullStats = {
     num_list_users: 100,
     status: {
       watching: "10",

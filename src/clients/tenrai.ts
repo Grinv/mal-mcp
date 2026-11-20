@@ -1,16 +1,19 @@
 // Read-only client for the Tenrai API (a free, unofficial MyAnimeList mirror — no credentials
 // needed). Wraps HttpClient with a polite rate limiter and a TTL cache. It only fetches and
 // caches; all raw→agent-facing shaping lives in ../lib/format.js.
-import { ApiError } from "../lib/errors.ts";
+import { z } from "zod";
 import { HttpClient } from "../lib/http.ts";
 import type { RateRule } from "../lib/rateLimit.ts";
 import { TtlCache } from "../lib/cache.ts";
+import { lenientArray, opt } from "../lib/upstream.ts";
 import { withThrottle } from "./httpClients.ts";
 import { withFallback, currentSeason, nextSeason, type ReadFallback } from "./readFallback.ts";
 import {
   pageInfo,
   summarizeAnime,
+  summarizeAnimeFull,
   summarizeManga,
+  summarizeMangaFull,
   summarizeCharacters,
   summarizeRecommendations,
   summarizeRecentRecommendations,
@@ -18,38 +21,46 @@ import {
   summarizeEpisodes,
   summarizeGenres,
   summarizeCharacter,
+  summarizeCharacterFull,
   summarizePerson,
+  summarizePersonFull,
   summarizeStaff,
   summarizeStatistics,
   summarizeProducer,
+  summarizeProducerFull,
   summarizeMagazine,
   summarizeAnimeVideos,
   summarizeSeasonsList,
   summarizeNewsItem,
   summarizeStacks,
   summarizeStack,
-  type RawAnime,
-  type RawManga,
-  type RawPagination,
-  type RawCharacter,
-  type RawRecommendation,
-  type RawRecentRecommendation,
-  type RawReview,
-  type RawEpisode,
-  type RawGenre,
-  type RawCharacterEntity,
-  type RawPersonEntity,
-  type RawStaff,
-  type RawStatistics,
-  type RawProducer,
-  type RawMagazine,
-  type RawAnimeVideos,
-  type RawSeasonEntry,
-  type RawNewsItem,
-  type RawStack,
+  rawAnimeSchema,
+  rawAnimeFullSchema,
+  rawMangaSchema,
+  rawMangaFullSchema,
+  rawPaginationSchema,
+  rawCharacterSchema,
+  rawRecommendationSchema,
+  rawRecentRecommendationSchema,
+  rawReviewSchema,
+  rawEpisodeSchema,
+  rawGenreSchema,
+  rawCharacterEntitySchema,
+  rawCharacterFullSchema,
+  rawPersonEntitySchema,
+  rawPersonFullSchema,
+  rawStaffSchema,
+  rawStatisticsSchema,
+  rawProducerSchema,
+  rawProducerFullSchema,
+  rawMagazineSchema,
+  rawAnimeVideosSchema,
+  rawSeasonEntrySchema,
+  rawNewsItemSchema,
+  rawStackSchema,
+  rawStackFullSchema,
 } from "../lib/format.ts";
 import type { Logger } from "../lib/logger.ts";
-import { note } from "../lib/notes.ts";
 import type { Config } from "../config.ts";
 import type { GenreFilter } from "./tenraiEnums.ts";
 import type {
@@ -70,23 +81,42 @@ import type {
 
 type Query = Record<string, string | number | boolean | undefined>;
 
-interface ListResponse<T> {
-  data: T[];
-  pagination?: RawPagination;
+// Tenrai's two response envelopes. `data` is required: a 200 without it (an error envelope, a JSON
+// maintenance page) is the upstream misbehaving, a bad_response at the boundary (lib/http.ts),
+// which lets withFallback try the official API. A malformed list element is left out
+// (lib/upstream.ts), not the whole page.
+function listOf<T extends z.ZodType>(item: T) {
+  return z.looseObject({ data: lenientArray(item), pagination: opt(rawPaginationSchema) });
 }
-interface ItemResponse<T> {
-  data: T;
+function itemOf<T extends z.ZodType>(item: T) {
+  return z.looseObject({ data: item });
 }
-
-/** A 200 that carries no `data` at all. Modelled as `bad_response` rather than left to become a
- *  TypeError deep inside a shaper: only an ApiError with an outage code reaches the agent as a
- *  readable message and lets `withFallback` try the official API. */
-function missingDataError(path: string): ApiError {
-  return new ApiError({
-    code: "bad_response",
-    message: `Upstream returned a response with no data for ${path}`,
-  });
-}
+type ListSchema = z.ZodType<{ data: unknown[]; pagination?: z.output<typeof rawPaginationSchema> }>;
+type ItemSchema = z.ZodType<{ data: unknown }>;
+const ANIME_LIST = listOf(rawAnimeSchema);
+const MANGA_LIST = listOf(rawMangaSchema);
+const ANIME_FULL = itemOf(rawAnimeFullSchema);
+const MANGA_FULL = itemOf(rawMangaFullSchema);
+const CHARACTERS = itemOf(lenientArray(rawCharacterSchema));
+const RECOMMENDATIONS = itemOf(lenientArray(rawRecommendationSchema));
+const RECENT_RECOMMENDATIONS = listOf(rawRecentRecommendationSchema);
+const REVIEWS = listOf(rawReviewSchema);
+const EPISODES = listOf(rawEpisodeSchema);
+const VIDEOS = itemOf(rawAnimeVideosSchema);
+const GENRES = itemOf(lenientArray(rawGenreSchema));
+const CHARACTER_LIST = listOf(rawCharacterEntitySchema);
+const CHARACTER_FULL = itemOf(rawCharacterFullSchema);
+const PERSON_LIST = listOf(rawPersonEntitySchema);
+const PERSON_FULL = itemOf(rawPersonFullSchema);
+const STAFF = itemOf(lenientArray(rawStaffSchema));
+const STATISTICS = itemOf(rawStatisticsSchema);
+const PRODUCER_LIST = listOf(rawProducerSchema);
+const PRODUCER_FULL = itemOf(rawProducerFullSchema);
+const MAGAZINE_LIST = listOf(rawMagazineSchema);
+const SEASONS = itemOf(lenientArray(rawSeasonEntrySchema));
+const NEWS_LIST = listOf(rawNewsItemSchema);
+const STACK_LIST = listOf(rawStackSchema);
+const STACK_FULL = itemOf(rawStackFullSchema);
 
 /** Tenrai's stricter NSFW filter is the hyphenated query param `sfw-strict` — not a valid JS
  *  object-literal identifier — so `{...p}` alone would send it verbatim under the wrong
@@ -180,31 +210,16 @@ export class TenraiClient {
     this.#fallback = fallback;
   }
 
-  /** Fetch a paginated list and map each item through `summarize`. A single
-   *  malformed item (e.g. missing a field its outputSchema requires) is
-   *  dropped with a warning instead of failing the whole page — one bad
-   *  entry in a 25-item response shouldn't cost the agent all 25 results. */
-  async #list<T>(
+  /** Fetch a paginated list (a malformed item is already left out — see listOf) and map each
+   *  item through `summarize`. */
+  async #list<S extends ListSchema, R>(
     path: string,
     query: Query,
-    summarize: (item: T) => Record<string, unknown>,
-  ): Promise<Record<string, unknown>> {
-    const res = await this.#http.getJson<ListResponse<T>>(path, { query });
-    // A 200 whose body has no `data` array (an error envelope, a JSON maintenance page) would
-    // otherwise throw a raw TypeError: the agent sees "res.data is not iterable", and
-    // isOutage() doesn't recognise it, so the official-API fallback never engages.
-    // Classify it as what it is — the upstream misbehaving — so the fallback gets its chance.
-    if (!Array.isArray(res.data)) throw missingDataError(path);
-    const results: Record<string, unknown>[] = [];
-    for (const item of res.data) {
-      try {
-        results.push(summarize(item));
-      } catch (err) {
-        this.#logger.warn(`dropping malformed ${path} list item`, err);
-        note({ dropped: 1 });
-      }
-    }
-    return { results, page: pageInfo(res.pagination) };
+    schema: S,
+    summarize: (item: z.output<S>["data"][number]) => R,
+  ): Promise<{ results: R[]; page: ReturnType<typeof pageInfo> }> {
+    const res = await this.#http.getJson(path, { query, schema });
+    return { results: res.data.map(summarize), page: pageInfo(res.pagination) };
   }
 
   /** Cache-key suffix for a query affected by sfw/sfw_strict — the response genuinely differs
@@ -214,18 +229,16 @@ export class TenraiClient {
     return `${prefix}:${Boolean(sfw)}:${Boolean(sfwStrict)}`;
   }
 
-  /** Cache by `key`, GET `path`, then shape the raw `data` (item or array). */
-  async #cached<T>(
+  /** Cache by `key`, GET `path`, then shape the `data` (item or array). */
+  async #cached<S extends ItemSchema>(
     key: string,
     path: string,
-    shape: (data: T) => Record<string, unknown>,
+    schema: S,
+    shape: (data: z.output<S>["data"]) => Record<string, unknown>,
     query?: Query,
   ): Promise<Record<string, unknown>> {
     return this.#cache.wrapStaleOnError(key, async () => {
-      const res = await this.#http.getJson<ItemResponse<T>>(path, query ? { query } : undefined);
-      // Same reasoning as #list's guard: a `data`-less 200 must surface as an upstream failure,
-      // not as whatever TypeError the shaper happens to throw on undefined.
-      if (res.data === undefined || res.data === null) throw missingDataError(path);
+      const res = await this.#http.getJson(path, { query, schema });
       return shape(res.data);
     });
   }
@@ -246,7 +259,7 @@ export class TenraiClient {
 
   async searchAnime(p: AnimeSearchParams): Promise<Record<string, unknown>> {
     const primary = () =>
-      this.#list<RawAnime>(
+      this.#list(
         "anime",
         {
           ...p,
@@ -255,6 +268,7 @@ export class TenraiClient {
           year: p.year?.join(","),
           ...sfwStrictQuery(p.sfw_strict),
         },
+        ANIME_LIST,
         (a) => summarizeAnime(a),
       );
     // An unsearchable q calls the primary directly, not withFallback(undefined): with no fallback
@@ -276,9 +290,10 @@ export class TenraiClient {
 
   async searchManga(p: MangaSearchParams): Promise<Record<string, unknown>> {
     const primary = () =>
-      this.#list<RawManga>(
+      this.#list(
         "manga",
         { ...p, type: csv(p.type), year: p.year?.join(","), ...sfwStrictQuery(p.sfw_strict) },
+        MANGA_LIST,
         (m) => summarizeManga(m),
       );
     if (!officialSearchable(p.q)) return primary();
@@ -313,14 +328,13 @@ export class TenraiClient {
       this.#sfwCacheKey(`${kind}:${id}`, sfw, sfwStrict),
       `${kind} details`,
       async () => {
-        const res = await this.#http.getJson<ItemResponse<RawAnime | RawManga>>(
-          `${kind}/${id}/full`,
-          { query: { sfw, ...sfwStrictQuery(sfwStrict) } },
-        );
-        if (res.data == null) throw missingDataError(`${kind}/${id}/full`);
+        const query = { sfw, ...sfwStrictQuery(sfwStrict) };
+        const path = `${kind}/${id}/full`;
         return kind === "anime"
-          ? summarizeAnime(res.data as RawAnime, true)
-          : summarizeManga(res.data as RawManga, true);
+          ? summarizeAnimeFull((await this.#http.getJson(path, { query, schema: ANIME_FULL })).data)
+          : summarizeMangaFull(
+              (await this.#http.getJson(path, { query, schema: MANGA_FULL })).data,
+            );
       },
       () =>
         kind === "anime"
@@ -330,13 +344,13 @@ export class TenraiClient {
   }
 
   async getAnimeCharacters(id: number): Promise<Record<string, unknown>> {
-    return this.#cached<RawCharacter[]>(`anime-characters:${id}`, `anime/${id}/characters`, (d) =>
+    return this.#cached(`anime-characters:${id}`, `anime/${id}/characters`, CHARACTERS, (d) =>
       summarizeCharacters(d, true),
     );
   }
 
   async getMangaCharacters(id: number): Promise<Record<string, unknown>> {
-    return this.#cached<RawCharacter[]>(`manga-characters:${id}`, `manga/${id}/characters`, (d) =>
+    return this.#cached(`manga-characters:${id}`, `manga/${id}/characters`, CHARACTERS, (d) =>
       summarizeCharacters(d, false),
     );
   }
@@ -370,11 +384,10 @@ export class TenraiClient {
       this.#sfwCacheKey(`${kind}-recs:${id}`, sfw, sfwStrict),
       `${kind} recommendations`,
       async () => {
-        const res = await this.#http.getJson<ItemResponse<RawRecommendation[]>>(
-          `${kind}/${id}/recommendations`,
-          { query: { sfw, ...sfwStrictQuery(sfwStrict) } },
-        );
-        if (!Array.isArray(res.data)) throw missingDataError(`${kind}/${id}/recommendations`);
+        const res = await this.#http.getJson(`${kind}/${id}/recommendations`, {
+          query: { sfw, ...sfwStrictQuery(sfwStrict) },
+          schema: RECOMMENDATIONS,
+        });
         return summarizeRecommendations(res.data);
       },
       () =>
@@ -392,11 +405,10 @@ export class TenraiClient {
     sfw?: boolean;
     sfw_strict?: boolean;
   }): Promise<Record<string, unknown>> {
-    const res = await this.#http.getJson<ListResponse<RawRecentRecommendation>>(
-      "recommendations/anime",
-      { query: { page: p.page, limit: p.limit, sfw: p.sfw, ...sfwStrictQuery(p.sfw_strict) } },
-    );
-    if (!Array.isArray(res.data)) throw missingDataError("recommendations/anime");
+    const res = await this.#http.getJson("recommendations/anime", {
+      query: { page: p.page, limit: p.limit, sfw: p.sfw, ...sfwStrictQuery(p.sfw_strict) },
+      schema: RECENT_RECOMMENDATIONS,
+    });
     return summarizeRecentRecommendations(res.data, res.pagination);
   }
 
@@ -406,11 +418,10 @@ export class TenraiClient {
     sfw?: boolean;
     sfw_strict?: boolean;
   }): Promise<Record<string, unknown>> {
-    const res = await this.#http.getJson<ListResponse<RawRecentRecommendation>>(
-      "recommendations/manga",
-      { query: { page: p.page, limit: p.limit, sfw: p.sfw, ...sfwStrictQuery(p.sfw_strict) } },
-    );
-    if (!Array.isArray(res.data)) throw missingDataError("recommendations/manga");
+    const res = await this.#http.getJson("recommendations/manga", {
+      query: { page: p.page, limit: p.limit, sfw: p.sfw, ...sfwStrictQuery(p.sfw_strict) },
+      schema: RECENT_RECOMMENDATIONS,
+    });
     return summarizeRecentRecommendations(res.data, res.pagination);
   }
 
@@ -442,12 +453,12 @@ export class TenraiClient {
     limit: number,
     params: ReviewParams,
   ): Promise<Record<string, unknown>> {
-    const res = await this.#http.getJson<ListResponse<RawReview>>(`${kind}/${id}/reviews`, {
+    const res = await this.#http.getJson(`${kind}/${id}/reviews`, {
       query: { ...params },
+      schema: REVIEWS,
     });
-    if (!Array.isArray(res.data)) throw missingDataError(`${kind}/${id}/reviews`);
-    // Slice AFTER shaping, not before: summarizeReviews drops any malformed entry, so slicing the
-    // raw array first could under-fill `limit` even when enough valid reviews exist further in.
+    // A malformed review was already left out (listOf), so slicing here can't under-fill `limit`
+    // while enough valid reviews exist further in.
     const { reviews, page } = summarizeReviews(res.data, res.pagination);
     return { reviews: reviews.slice(0, limit), page };
   }
@@ -458,15 +469,12 @@ export class TenraiClient {
     id: number,
     p: { page?: number; filler?: boolean; recap?: boolean } = {},
   ): Promise<Record<string, unknown>> {
-    const res = await this.#http.getJson<ListResponse<RawEpisode>>(`anime/${id}/episodes`, {
-      query: p,
-    });
-    if (!Array.isArray(res.data)) throw missingDataError(`anime/${id}/episodes`);
+    const res = await this.#http.getJson(`anime/${id}/episodes`, { query: p, schema: EPISODES });
     return summarizeEpisodes(res.data, res.pagination);
   }
 
   async getAnimeVideos(id: number): Promise<Record<string, unknown>> {
-    return this.#cached<RawAnimeVideos>(`anime-videos:${id}`, `anime/${id}/videos`, (v) =>
+    return this.#cached(`anime-videos:${id}`, `anime/${id}/videos`, VIDEOS, (v) =>
       summarizeAnimeVideos(v),
     );
   }
@@ -495,9 +503,10 @@ export class TenraiClient {
     sfw?: boolean,
     sfwStrict?: boolean,
   ): Promise<Record<string, unknown>> {
-    return this.#cached<RawGenre[]>(
+    return this.#cached(
       this.#sfwCacheKey(`genres:${kind}:${filter ?? "all"}`, sfw, sfwStrict),
       `genres/${kind}`,
+      GENRES,
       summarizeGenres,
       { filter, sfw, ...sfwStrictQuery(sfwStrict) },
     );
@@ -509,7 +518,7 @@ export class TenraiClient {
       this.#fallback,
       "top anime",
       () =>
-        this.#list<RawAnime>(
+        this.#list(
           "top/anime",
           {
             ...p,
@@ -518,6 +527,7 @@ export class TenraiClient {
             year: p.year?.join(","),
             ...sfwStrictQuery(p.sfw_strict),
           },
+          ANIME_LIST,
           (a) => summarizeAnime(a),
         ),
       () =>
@@ -537,9 +547,10 @@ export class TenraiClient {
       this.#fallback,
       "top manga",
       () =>
-        this.#list<RawManga>(
+        this.#list(
           "top/manga",
           { ...p, type: csv(p.type), year: p.year?.join(","), ...sfwStrictQuery(p.sfw_strict) },
+          MANGA_LIST,
           (m) => summarizeManga(m),
         ),
       () =>
@@ -559,7 +570,7 @@ export class TenraiClient {
       this.#logger,
       this.#fallback,
       "seasonal anime",
-      () => this.#list<RawAnime>(path, seasonQuery(p), (a) => summarizeAnime(a)),
+      () => this.#list(path, seasonQuery(p), ANIME_LIST, (a) => summarizeAnime(a)),
       () => {
         // The official API has no "current season" shortcut — an explicit year+season
         // is required either way, so use the caller's if given, else compute it.
@@ -581,7 +592,7 @@ export class TenraiClient {
       this.#logger,
       this.#fallback,
       "upcoming season",
-      () => this.#list<RawAnime>("seasons/upcoming", seasonQuery(p), (a) => summarizeAnime(a)),
+      () => this.#list("seasons/upcoming", seasonQuery(p), ANIME_LIST, (a) => summarizeAnime(a)),
       () => {
         const { year, season } = nextSeason(new Date());
         return this.#fallback!.seasonOfficial(year, season, {
@@ -596,7 +607,7 @@ export class TenraiClient {
   }
 
   async getSchedule(p: ScheduleParams): Promise<Record<string, unknown>> {
-    return this.#list<RawAnime>(
+    return this.#list(
       "schedules",
       {
         filter: p.day,
@@ -607,6 +618,7 @@ export class TenraiClient {
         page: p.page,
         ...sfwStrictQuery(p.sfw_strict),
       },
+      ANIME_LIST,
       (a) => summarizeAnime(a),
     );
   }
@@ -614,7 +626,7 @@ export class TenraiClient {
   // ---- characters & people (Tier 1) ----------------------------------------
 
   async searchCharacters(p: CharacterSearchParams): Promise<Record<string, unknown>> {
-    return this.#list<RawCharacterEntity>("characters", { ...p }, (c) => summarizeCharacter(c));
+    return this.#list("characters", { ...p }, CHARACTER_LIST, (c) => summarizeCharacter(c));
   }
 
   async getCharacter(
@@ -622,16 +634,17 @@ export class TenraiClient {
     sfw?: boolean,
     sfwStrict?: boolean,
   ): Promise<Record<string, unknown>> {
-    return this.#cached<RawCharacterEntity>(
+    return this.#cached(
       this.#sfwCacheKey(`character:${id}`, sfw, sfwStrict),
       `characters/${id}/full`,
-      (c) => summarizeCharacter(c, true),
+      CHARACTER_FULL,
+      summarizeCharacterFull,
       { sfw, ...sfwStrictQuery(sfwStrict) },
     );
   }
 
   async searchPeople(p: PersonSearchParams): Promise<Record<string, unknown>> {
-    return this.#list<RawPersonEntity>("people", { ...p }, (person) => summarizePerson(person));
+    return this.#list("people", { ...p }, PERSON_LIST, (person) => summarizePerson(person));
   }
 
   async getPerson(
@@ -642,35 +655,36 @@ export class TenraiClient {
   ): Promise<Record<string, unknown>> {
     // full_credits changes the shaped output, not the request, so it belongs in the cache key —
     // otherwise a capped response would be served to a caller that asked for everything.
-    return this.#cached<RawPersonEntity>(
+    return this.#cached(
       `${this.#sfwCacheKey(`person:${id}`, sfw, sfwStrict)}:${Boolean(fullCredits)}`,
       `people/${id}/full`,
-      (person) => summarizePerson(person, true, fullCredits),
+      PERSON_FULL,
+      (person) => summarizePersonFull(person, fullCredits),
       { sfw, ...sfwStrictQuery(sfwStrict) },
     );
   }
 
   async getAnimeStaff(id: number): Promise<Record<string, unknown>> {
-    return this.#cached<RawStaff[]>(`anime-staff:${id}`, `anime/${id}/staff`, summarizeStaff);
+    return this.#cached(`anime-staff:${id}`, `anime/${id}/staff`, STAFF, summarizeStaff);
   }
 
   // ---- discovery & statistics (Tier 2) -------------------------------------
 
   // Random endpoints are never cached — the whole point is a fresh pick.
   async getRandomAnime(sfw?: boolean, sfwStrict?: boolean): Promise<Record<string, unknown>> {
-    const res = await this.#http.getJson<ItemResponse<RawAnime>>("random/anime", {
+    const res = await this.#http.getJson("random/anime", {
       query: { sfw, ...sfwStrictQuery(sfwStrict) },
+      schema: ANIME_FULL,
     });
-    if (res.data == null) throw missingDataError("random/anime");
-    return summarizeAnime(res.data, true);
+    return summarizeAnimeFull(res.data);
   }
 
   async getRandomManga(sfw?: boolean, sfwStrict?: boolean): Promise<Record<string, unknown>> {
-    const res = await this.#http.getJson<ItemResponse<RawManga>>("random/manga", {
+    const res = await this.#http.getJson("random/manga", {
       query: { sfw, ...sfwStrictQuery(sfwStrict) },
+      schema: MANGA_FULL,
     });
-    if (res.data == null) throw missingDataError("random/manga");
-    return summarizeManga(res.data, true);
+    return summarizeMangaFull(res.data);
   }
 
   async getAnimeStatistics(id: number): Promise<Record<string, unknown>> {
@@ -678,8 +692,7 @@ export class TenraiClient {
       `anime-stats:${id}`,
       "anime statistics",
       async () => {
-        const res = await this.#http.getJson<ItemResponse<RawStatistics>>(`anime/${id}/statistics`);
-        if (res.data == null) throw missingDataError(`anime/${id}/statistics`);
+        const res = await this.#http.getJson(`anime/${id}/statistics`, { schema: STATISTICS });
         return summarizeStatistics(res.data);
       },
       () => this.#fallback!.animeStatisticsOfficial(id),
@@ -688,9 +701,10 @@ export class TenraiClient {
 
   // No official-API equivalent for manga statistics (see officialReads.ts) — always Tenrai-only.
   async getMangaStatistics(id: number): Promise<Record<string, unknown>> {
-    return this.#cached<RawStatistics>(
+    return this.#cached(
       `manga-stats:${id}`,
       `manga/${id}/statistics`,
+      STATISTICS,
       summarizeStatistics,
     );
   }
@@ -698,44 +712,45 @@ export class TenraiClient {
   // ---- broader surface (Tier 3) --------------------------------------------
 
   async getProducers(p: ProducerSearchParams): Promise<Record<string, unknown>> {
-    return this.#list<RawProducer>("producers", { ...p }, summarizeProducer);
+    return this.#list("producers", { ...p }, PRODUCER_LIST, summarizeProducer);
   }
 
   async getProducer(id: number): Promise<Record<string, unknown>> {
-    return this.#cached<RawProducer>(`producer:${id}`, `producers/${id}/full`, (p) =>
-      summarizeProducer(p, true),
+    return this.#cached(
+      `producer:${id}`,
+      `producers/${id}/full`,
+      PRODUCER_FULL,
+      summarizeProducerFull,
     );
   }
 
   async getMagazines(p: MagazineSearchParams): Promise<Record<string, unknown>> {
-    return this.#list<RawMagazine>("magazines", { ...p }, summarizeMagazine);
+    return this.#list("magazines", { ...p }, MAGAZINE_LIST, summarizeMagazine);
   }
 
   async getTopPeople(p: { limit?: number; page?: number }): Promise<Record<string, unknown>> {
-    return this.#list<RawPersonEntity>("top/people", { ...p }, (person) => summarizePerson(person));
+    return this.#list("top/people", { ...p }, PERSON_LIST, (person) => summarizePerson(person));
   }
 
   async getTopCharacters(p: { limit?: number; page?: number }): Promise<Record<string, unknown>> {
-    return this.#list<RawCharacterEntity>("top/characters", { ...p }, (c) => summarizeCharacter(c));
+    return this.#list("top/characters", { ...p }, CHARACTER_LIST, (c) => summarizeCharacter(c));
   }
 
   // ---- curated extras ------------------------------------------------------
 
   // Lists which years/seasons exist; helps drive get_seasonal_anime. Very static.
   async getSeasonsList(): Promise<Record<string, unknown>> {
-    return this.#cached<RawSeasonEntry[]>("seasons-list", "seasons", summarizeSeasonsList);
+    return this.#cached("seasons-list", "seasons", SEASONS, summarizeSeasonsList);
   }
 
   async getRandomCharacter(): Promise<Record<string, unknown>> {
-    const res = await this.#http.getJson<ItemResponse<RawCharacterEntity>>("random/characters");
-    if (res.data == null) throw missingDataError("random/characters");
-    return summarizeCharacter(res.data, true);
+    const res = await this.#http.getJson("random/characters", { schema: CHARACTER_FULL });
+    return summarizeCharacterFull(res.data);
   }
 
   async getRandomPerson(): Promise<Record<string, unknown>> {
-    const res = await this.#http.getJson<ItemResponse<RawPersonEntity>>("random/people");
-    if (res.data == null) throw missingDataError("random/people");
-    return summarizePerson(res.data, true);
+    const res = await this.#http.getJson("random/people", { schema: PERSON_FULL });
+    return summarizePersonFull(res.data);
   }
 
   async getAnimeNews(id: number, p: EntityNewsParams = {}): Promise<Record<string, unknown>> {
@@ -751,9 +766,10 @@ export class TenraiClient {
     id: number,
     p: EntityNewsParams,
   ): Promise<Record<string, unknown>> {
-    return this.#list<RawNewsItem>(
+    return this.#list(
       `${kind}/${id}/news`,
       { limit: p.limit, page: p.page, sfw: p.sfw, ...sfwStrictQuery(p.sfwStrict) },
+      NEWS_LIST,
       summarizeNewsItem,
     );
   }
@@ -761,17 +777,15 @@ export class TenraiClient {
   // Interest Stacks: user-curated anime/manga lists on MAL. Paginated and community-authored, so
   // not cached (same category as searches and news feeds). No official-API equivalent exists.
   async getStacks(p: StackSearchParams): Promise<Record<string, unknown>> {
-    const res = await this.#http.getJson<ListResponse<RawStack>>("stacks", {
-      query: stackQuery(p),
-    });
-    if (!Array.isArray(res.data)) throw missingDataError("stacks");
+    const res = await this.#http.getJson("stacks", { query: stackQuery(p), schema: STACK_LIST });
     return summarizeStacks(res.data, res.pagination);
   }
 
   async getStack(id: number, sfw?: boolean, sfwStrict?: boolean): Promise<Record<string, unknown>> {
-    return this.#cached<RawStack>(
+    return this.#cached(
       `stack:${this.#sfwCacheKey(String(id), sfw, sfwStrict)}`,
       `stacks/${id}`,
+      STACK_FULL,
       summarizeStack,
       {
         sfw,
@@ -793,10 +807,10 @@ export class TenraiClient {
     id: number,
     p: StackParams,
   ): Promise<Record<string, unknown>> {
-    const res = await this.#http.getJson<ListResponse<RawStack>>(`${kind}/${id}/stacks`, {
+    const res = await this.#http.getJson(`${kind}/${id}/stacks`, {
       query: stackQuery(p),
+      schema: STACK_LIST,
     });
-    if (!Array.isArray(res.data)) throw missingDataError(`${kind}/${id}/stacks`);
     return summarizeStacks(res.data, res.pagination);
   }
 
@@ -809,9 +823,10 @@ export class TenraiClient {
     sfw?: boolean;
     sfw_strict?: boolean;
   }): Promise<Record<string, unknown>> {
-    return this.#list<RawNewsItem>(
+    return this.#list(
       "news",
       { ...p, ...sfwStrictQuery(p.sfw_strict) },
+      NEWS_LIST,
       summarizeNewsItem,
     );
   }

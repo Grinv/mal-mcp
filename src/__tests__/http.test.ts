@@ -1,9 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { z } from "zod";
 import { HttpClient } from "../lib/http.ts";
 import { ApiError } from "../lib/errors.ts";
 import { callSignal } from "../lib/cancel.ts";
 import { silentLogger, jsonResponse, mockFetch, installFetch } from "./helpers.ts";
+
+const any = { schema: z.unknown() };
+const ok = { schema: z.object({ ok: z.boolean() }) };
 
 function client(extra: { retries?: number; timeoutMs?: number } = {}): HttpClient {
   return new HttpClient({ baseUrl: "https://example.test/api", logger: silentLogger(), ...extra });
@@ -12,7 +16,8 @@ function client(extra: { retries?: number; timeoutMs?: number } = {}): HttpClien
 test("getJson parses the body and sends a User-Agent + query params", async (t) => {
   const mock = mockFetch((_url) => jsonResponse({ ok: true }));
   installFetch(t, mock);
-  const res = await client().getJson<{ ok: boolean }>("thing", {
+  const res = await client().getJson("thing", {
+    ...ok,
     query: { q: "frieren", limit: 5, skip: undefined },
   });
   assert.equal(res.ok, true);
@@ -25,11 +30,27 @@ test("getJson parses the body and sends a User-Agent + query params", async (t) 
   assert.match(headers["User-Agent"] ?? "", /^mal-mcp\//);
 });
 
+test("a body the schema rejects is the upstream's bad_response, naming the request path", async (t) => {
+  installFetch(
+    t,
+    mockFetch(() => jsonResponse({ ok: "yes" })),
+  );
+  await assert.rejects(
+    () => client({ retries: 2 }).getJson("anime/1/full", ok),
+    (err: unknown) => {
+      assert.ok(err instanceof ApiError);
+      assert.equal(err.code, "bad_response");
+      assert.match(err.message, /anime\/1\/full: ok:/);
+      return true;
+    },
+  );
+});
+
 test("does not retry a 404 and maps it to not_found", async (t) => {
   const mock = mockFetch(() => jsonResponse({ error: "nope" }, { status: 404 }));
   installFetch(t, mock);
   await assert.rejects(
-    () => client({ retries: 2 }).getJson("missing"),
+    () => client({ retries: 2 }).getJson("missing", any),
     (err: unknown) => err instanceof ApiError && err.code === "not_found",
   );
   assert.equal(mock.calls.length, 1);
@@ -41,7 +62,7 @@ test("surfaces an upstream's structured error message", async (t) => {
   );
   installFetch(t, mock);
   await assert.rejects(
-    () => client({ retries: 0 }).getJson("oops"),
+    () => client({ retries: 0 }).getJson("oops", any),
     (err: unknown) => err instanceof ApiError && /boom/.test(err.message),
   );
 });
@@ -53,7 +74,7 @@ test("retries a 5xx then succeeds", async (t) => {
     return n === 1 ? jsonResponse({ e: 1 }, { status: 500 }) : jsonResponse({ ok: true });
   });
   installFetch(t, mock);
-  const res = await client({ retries: 1 }).getJson<{ ok: boolean }>("flaky");
+  const res = await client({ retries: 1 }).getJson("flaky", ok);
   assert.equal(res.ok, true);
   assert.equal(mock.calls.length, 2);
 });
@@ -67,7 +88,7 @@ test("honors Retry-After on 429", async (t) => {
       : jsonResponse({ ok: true });
   });
   installFetch(t, mock);
-  const res = await client({ retries: 1 }).getJson<{ ok: boolean }>("limited");
+  const res = await client({ retries: 1 }).getJson("limited", ok);
   assert.equal(res.ok, true);
   assert.equal(mock.calls.length, 2);
 });
@@ -84,7 +105,7 @@ test("waits the exact Retry-After delay, not blind exponential backoff", async (
   });
   installFetch(t, mock);
   const start = Date.now();
-  const res = await client({ retries: 1 }).getJson<{ ok: boolean }>("limited");
+  const res = await client({ retries: 1 }).getJson("limited", ok);
   const elapsed = Date.now() - start;
   assert.equal(res.ok, true);
   assert.ok(elapsed < 400, `expected the 50ms Retry-After hint to be honored, took ${elapsed}ms`);
@@ -96,7 +117,7 @@ test("throws ApiError when a 200 response body isn't valid JSON", async (t) => {
   );
   installFetch(t, mock);
   await assert.rejects(
-    () => client().getJson("thing"),
+    () => client().getJson("thing", any),
     (err: unknown) =>
       err instanceof ApiError && err.code === "bad_response" && /invalid JSON/i.test(err.message),
   );
@@ -105,7 +126,7 @@ test("throws ApiError when a 200 response body isn't valid JSON", async (t) => {
 test("returns undefined for a 204 No Content response", async (t) => {
   const mock = mockFetch(() => new Response(null, { status: 204 }));
   installFetch(t, mock);
-  const res = await client().getJson("thing");
+  const res = await client().getJson("thing", any);
   assert.equal(res, undefined);
 });
 
@@ -113,7 +134,7 @@ test("falls back to the raw body when an error response isn't JSON", async (t) =
   const mock = mockFetch(() => new Response("<html>Service Unavailable</html>", { status: 503 }));
   installFetch(t, mock);
   await assert.rejects(
-    () => client({ retries: 0 }).getJson("oops"),
+    () => client({ retries: 0 }).getJson("oops", any),
     (err: unknown) => err instanceof ApiError && /Service Unavailable/.test(err.message),
   );
 });
@@ -134,7 +155,7 @@ test("honors Retry-After given as an HTTP date rather than seconds", async (t) =
   });
   installFetch(t, mock);
   const start = Date.now();
-  const res = await client({ retries: 1 }).getJson<{ ok: boolean }>("limited");
+  const res = await client({ retries: 1 }).getJson("limited", ok);
   const elapsed = Date.now() - start;
   assert.equal(res.ok, true);
   assert.equal(mock.calls.length, 2);
@@ -154,7 +175,7 @@ test("aborts on timeout and maps to a timeout error", async (t) => {
   );
   installFetch(t, mock);
   await assert.rejects(
-    () => client({ retries: 0, timeoutMs: 30 }).getJson("slow"),
+    () => client({ retries: 0, timeoutMs: 30 }).getJson("slow", any),
     (err: unknown) => err instanceof ApiError && err.code === "timeout",
   );
 });
@@ -170,7 +191,7 @@ test("a caller abort is propagated as a non-retryable error (no retries)", async
   );
   installFetch(t, mock);
   const controller = new AbortController();
-  const p = client({ retries: 3 }).getJson("x", { signal: controller.signal });
+  const p = client({ retries: 3 }).getJson("x", { ...any, signal: controller.signal });
   setTimeout(() => controller.abort(), 5);
   await assert.rejects(
     () => p,
@@ -195,7 +216,7 @@ test("times out while the response body is still streaming", { timeout: 5000 }, 
   });
   installFetch(t, mock);
   await assert.rejects(
-    () => client({ retries: 0, timeoutMs: 30 }).getJson("stalled-body"),
+    () => client({ retries: 0, timeoutMs: 30 }).getJson("stalled-body", any),
     (err: unknown) => {
       assert.ok(err instanceof ApiError);
       assert.equal(err.code, "timeout");
@@ -223,6 +244,7 @@ test("a caller abort during the body read stays non-retryable", { timeout: 5000 
   await assert.rejects(
     () =>
       client({ retries: 0, timeoutMs: 5000 }).getJson("stalled-body", {
+        ...any,
         signal: controller.signal,
       }),
     (err: unknown) => {
@@ -241,7 +263,7 @@ test("returns undefined for an empty 200 body (some DELETEs answer that way)", a
     t,
     mockFetch(() => new Response("", { status: 200 })),
   );
-  assert.equal(await client().getJson("thing"), undefined);
+  assert.equal(await client().getJson("thing", any), undefined);
 });
 
 test(
@@ -258,7 +280,7 @@ test(
           : jsonResponse({ ok: true }),
       ),
     );
-    const pending = client({ retries: 1 }).getJson("thing");
+    const pending = client({ retries: 1 }).getJson("thing", any);
     // 20 × 8s is far short of the hour asked for; only the cap lets the retry happen in time.
     for (let i = 0; i < 20 && calls < 2; i += 1) {
       await new Promise((resolve) => setImmediate(resolve));
@@ -281,7 +303,7 @@ test("the current tool call's signal aborts its request, and its retry backoff",
   );
   installFetch(t, hanging);
   const call = new AbortController();
-  const p = callSignal.run(call.signal, () => client().getJson("x"));
+  const p = callSignal.run(call.signal, () => client().getJson("x", any));
   setTimeout(() => call.abort(), 5);
   await assert.rejects(p, (err: unknown) => err instanceof ApiError && err.code === "cancelled");
 
@@ -290,7 +312,7 @@ test("the current tool call's signal aborts its request, and its retry backoff",
   installFetch(t, failing);
   const call2 = new AbortController();
   const started = Date.now();
-  const p2 = callSignal.run(call2.signal, () => client({ retries: 2 }).getJson("x"));
+  const p2 = callSignal.run(call2.signal, () => client({ retries: 2 }).getJson("x", any));
   setTimeout(() => call2.abort(), 20);
   await assert.rejects(p2, (err: unknown) => err instanceof ApiError && err.code === "cancelled");
   assert.equal(failing.calls.length, 1);
@@ -306,7 +328,9 @@ test("a tool call's cancellation never aborts a non-GET request", async (t) => {
   });
   installFetch(t, mock);
   const call = new AbortController();
-  const p = callSignal.run(call.signal, () => client().requestJson("x", { method: "POST" }));
+  const p = callSignal.run(call.signal, () =>
+    client().requestJson("x", { ...any, method: "POST" }),
+  );
   setTimeout(() => call.abort(), 5);
   assert.deepEqual(await p, { ok: true });
   assert.equal(aborted, false);

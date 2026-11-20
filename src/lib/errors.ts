@@ -1,4 +1,5 @@
-import { z } from "zod";
+import type { z } from "zod";
+import { callNotes, note, type CallNotes } from "./notes.ts";
 
 // Typed errors. Clients throw `ApiError` for upstream failures; tool handlers throw
 // `ToolError` for failures this server detects itself. lib/result.ts's toProblem() turns
@@ -93,11 +94,19 @@ export class ApiError extends Error {
  * — bad_response, an outage that the fallback or a cached copy can cover. A key the strict schema
  * doesn't know is different: the shaper chooses every key it emits, so that is a shaper/schema
  * drift in this server, rethrown as the ZodError it is (reported as internal). Use this only on
- * upstream-derived data (the format*.ts shapers, MalClient's responses); a check on data this
- * server builds itself stays a plain .parse(). `source` names the upstream for the log.
+ * upstream-derived data (the format*.ts shapers, HttpClient's response bodies); a check on data
+ * this server builds itself stays a plain .parse(). `source` names the upstream for the log.
+ * What the schema notes while parsing (lib/upstream.ts's dropped entries) reaches the call only
+ * when the whole value parses: a rejected response contributes no data, so nothing of it is left
+ * out of the result either.
  */
-export function parseUpstream<T>(schema: z.ZodType<T>, data: unknown, source: string): T {
-  const result = schema.safeParse(data);
+export function parseUpstream<S extends z.ZodType>(
+  schema: S,
+  data: unknown,
+  source: string,
+): z.output<S> {
+  const noted: CallNotes = {};
+  const result = callNotes.run(noted, () => schema.safeParse(data));
   if (!result.success) {
     if (result.error.issues.some((i) => i.code === "unrecognized_keys")) throw result.error;
     throw new ApiError({
@@ -108,6 +117,7 @@ export function parseUpstream<T>(schema: z.ZodType<T>, data: unknown, source: st
       cause: result.error,
     });
   }
+  note(noted);
   return result.data;
 }
 

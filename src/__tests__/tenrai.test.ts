@@ -404,7 +404,11 @@ test("getAnimeReviews returns Tenrai's page info alongside the reviews", async (
   );
   installFetch(t, mock);
   const res = await tenrai().getAnimeReviews(57334, 5);
-  assert.deepEqual(res, { reviews: [], page: { last_visible_page: 10, has_next_page: true } });
+  // As sent on the wire (lib/result.ts), where a field left undefined is absent.
+  assert.deepEqual(JSON.parse(JSON.stringify(res)), {
+    reviews: [],
+    page: { last_visible_page: 10, has_next_page: true },
+  });
 });
 
 test("interest-stack lists send challenges=false when omitted, and leave official alone", async (t) => {

@@ -1,33 +1,89 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import {
-  summarizeAnime,
-  summarizeManga,
-  summarizeCharacters,
-  summarizeRecommendations,
-  summarizeReviews,
-  summarizeEpisodes,
-  summarizeGenres,
-  summarizeCharacter,
-  summarizePerson,
-  summarizeStaff,
-  summarizeStatistics,
-  summarizeProducer,
-  summarizeMagazine,
-  summarizeSeasonsList,
-  summarizeNewsItem,
-  summarizeAnimeVideos,
-  summarizeRecentRecommendations,
-  summarizeStack,
-  summarizeStacks,
-  pageInfo,
-  type RawAnime,
-  type RawManga,
-} from "../lib/format.ts";
+import type { z } from "zod";
+import * as F from "../lib/format.ts";
+import { lenientArray } from "../lib/upstream.ts";
+
+// The shapers as a tool call runs them: raw upstream JSON read through its input schema (what
+// lib/http.ts does), shaped, then in wire form (lib/result.ts's jsonResult), where a field a
+// shaper leaves undefined is absent. A malformed entry is left out by the input schema, so the
+// "drops a malformed entry" tests below exercise the schema and shaper together.
+const wire = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
+const read = <S extends z.ZodType>(schema: S, raw: unknown): z.output<S> => schema.parse(raw);
+const page = (raw: unknown) => read(F.rawPaginationSchema.optional(), raw);
+
+function summarizeAnime(raw: unknown, detailed = false): Record<string, unknown> {
+  return wire(
+    detailed
+      ? F.summarizeAnimeFull(read(F.rawAnimeFullSchema, raw))
+      : F.summarizeAnime(read(F.rawAnimeSchema, raw)),
+  );
+}
+function summarizeManga(raw: unknown, detailed = false): Record<string, unknown> {
+  return wire(
+    detailed
+      ? F.summarizeMangaFull(read(F.rawMangaFullSchema, raw))
+      : F.summarizeManga(read(F.rawMangaSchema, raw)),
+  );
+}
+const summarizeCharacters = (raw: unknown, withVoiceActors: boolean) =>
+  wire(F.summarizeCharacters(read(lenientArray(F.rawCharacterSchema), raw), withVoiceActors));
+const summarizeRecommendations = (raw: unknown) =>
+  wire(F.summarizeRecommendations(read(lenientArray(F.rawRecommendationSchema), raw)));
+const summarizeRecentRecommendations = (raw: unknown, pagination: unknown) =>
+  wire(
+    F.summarizeRecentRecommendations(
+      read(lenientArray(F.rawRecentRecommendationSchema), raw),
+      page(pagination),
+    ),
+  );
+const summarizeReviews = (raw: unknown, pagination?: unknown) =>
+  wire(F.summarizeReviews(read(lenientArray(F.rawReviewSchema), raw), page(pagination)));
+const summarizeEpisodes = (raw: unknown, pagination: unknown) =>
+  wire(F.summarizeEpisodes(read(lenientArray(F.rawEpisodeSchema), raw), page(pagination)));
+const summarizeGenres = (raw: unknown) =>
+  wire(F.summarizeGenres(read(lenientArray(F.rawGenreSchema), raw)));
+function summarizeCharacter(raw: unknown, detailed = false): Record<string, unknown> {
+  return wire(
+    detailed
+      ? F.summarizeCharacterFull(read(F.rawCharacterFullSchema, raw))
+      : F.summarizeCharacter(read(F.rawCharacterEntitySchema, raw)),
+  );
+}
+function summarizePerson(raw: unknown, detailed = false, fullCredits = false) {
+  return wire(
+    detailed
+      ? F.summarizePersonFull(read(F.rawPersonFullSchema, raw), fullCredits)
+      : F.summarizePerson(read(F.rawPersonEntitySchema, raw)),
+  ) as Record<string, unknown>;
+}
+const summarizeStaff = (raw: unknown) =>
+  wire(F.summarizeStaff(read(lenientArray(F.rawStaffSchema), raw)));
+const summarizeStatistics = (raw: unknown) =>
+  wire(F.summarizeStatistics(read(F.rawStatisticsSchema, raw)));
+function summarizeProducer(raw: unknown, detailed = false): Record<string, unknown> {
+  return wire(
+    detailed
+      ? F.summarizeProducerFull(read(F.rawProducerFullSchema, raw))
+      : F.summarizeProducer(read(F.rawProducerSchema, raw)),
+  );
+}
+const summarizeMagazine = (raw: unknown) =>
+  wire(F.summarizeMagazine(read(F.rawMagazineSchema, raw)));
+const summarizeSeasonsList = (raw: unknown) =>
+  wire(F.summarizeSeasonsList(read(lenientArray(F.rawSeasonEntrySchema), raw)));
+const summarizeNewsItem = (raw: unknown) =>
+  wire(F.summarizeNewsItem(read(F.rawNewsItemSchema, raw)));
+const summarizeAnimeVideos = (raw: unknown) =>
+  wire(F.summarizeAnimeVideos(read(F.rawAnimeVideosSchema, raw)));
+const summarizeStack = (raw: unknown) => wire(F.summarizeStack(read(F.rawStackFullSchema, raw)));
+const summarizeStacks = (raw: unknown, pagination: unknown) =>
+  wire(F.summarizeStacks(read(lenientArray(F.rawStackSchema), raw), page(pagination)));
+const pageInfo = (raw: unknown) => wire(F.pageInfo(page(raw)));
 
 const longSynopsis = "x".repeat(500);
 
-const anime: RawAnime = {
+const anime = {
   mal_id: 1,
   title: "Cowboy Bebop",
   title_english: "Cowboy Bebop",
@@ -60,7 +116,7 @@ test("summarizeAnime keeps the full synopsis in detailed mode", () => {
 });
 
 test("summarizeAnime surfaces detailed /full fields (duration, broadcast, trailer, themes, licensors)", () => {
-  const full: RawAnime = {
+  const full = {
     ...anime,
     duration: "24 min per ep",
     broadcast: {
@@ -87,7 +143,7 @@ test("summarizeAnime surfaces detailed /full fields (duration, broadcast, traile
 });
 
 test("summarizeAnime surfaces moreinfo/explicit_genres/title_synonyms/external in detailed mode only", () => {
-  const full: RawAnime = {
+  const full = {
     ...anime,
     moreinfo: "Suggested Order of Viewing: 1. TV Series 2. Movie",
     explicit_genres: [{ name: "Ecchi" }],
@@ -106,7 +162,7 @@ test("summarizeAnime surfaces moreinfo/explicit_genres/title_synonyms/external i
 });
 
 test("summarizeManga surfaces explicit_genres/title_synonyms/external in detailed mode only", () => {
-  const full: RawManga = {
+  const full = {
     mal_id: 2,
     title: "Berserk",
     explicit_genres: [{ name: "Gore" }],
@@ -150,7 +206,7 @@ test("summarizeAnime treats a score of 0 as absent", () => {
 });
 
 test("summarizeManga maps manga-specific fields", () => {
-  const manga: RawManga = {
+  const manga = {
     mal_id: 2,
     title: "Berserk",
     type: "manga",
@@ -165,7 +221,7 @@ test("summarizeManga maps manga-specific fields", () => {
 });
 
 test("summarizeManga surfaces the publishing flag only in detailed mode", () => {
-  const manga: RawManga = { mal_id: 2, title: "Berserk", publishing: true };
+  const manga = { mal_id: 2, title: "Berserk", publishing: true };
   assert.ok(!("publishing" in summarizeManga(manga))); // list mode omits it
   assert.equal(summarizeManga(manga, true)["publishing"], true);
   // A finished manga keeps the explicit false (not dropped as nullish).
@@ -692,13 +748,10 @@ test("summarizeStack keeps entry order, curator score and note, and clips a long
 });
 
 test("summarizeStacks drops a stack with no mal_id instead of failing the page", () => {
-  const r = summarizeStacks(
-    [
-      { mal_id: 1, title: "Keeps" },
-      { title: "Dropped" } as unknown as Parameters<typeof summarizeStacks>[0][number],
-    ],
-    { current_page: 1, has_next_page: false },
-  ) as { results: { mal_id: number }[] };
+  const r = summarizeStacks([{ mal_id: 1, title: "Keeps" }, { title: "Dropped" }], {
+    current_page: 1,
+    has_next_page: false,
+  }) as { results: { mal_id: number }[] };
   assert.equal(r.results.length, 1);
   assert.equal(r.results[0]!.mal_id, 1);
 });

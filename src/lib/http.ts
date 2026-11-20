@@ -1,8 +1,11 @@
 // Thin fetch wrapper shared by both API clients: timeouts, bounded retries
 // with exponential backoff (honoring Retry-After), a default User-Agent, and
-// uniform mapping of failures to ApiError.
-import { ApiError, classifyStatus } from "./errors.ts";
+// uniform mapping of failures to ApiError. Every body is read through the caller's schema, so
+// nothing past this file sees an unchecked upstream value.
+import type { z } from "zod";
+import { ApiError, classifyStatus, parseUpstream } from "./errors.ts";
 import { callSignal, cancelledError, delay, raceAbort } from "./cancel.ts";
+import { callNotes, note, type CallNotes } from "./notes.ts";
 import type { Logger } from "./logger.ts";
 import { USER_AGENT } from "../version.ts";
 
@@ -16,6 +19,12 @@ export interface RequestOptions {
   /** Max retry attempts for retryable failures (network/timeout/5xx/429). */
   retries?: number;
   signal?: AbortSignal;
+}
+
+export interface JsonRequestOptions<S extends z.ZodType> extends RequestOptions {
+  /** What the body must look like (lib/upstream.ts has the tolerant-reader helpers). A body it
+   *  rejects is a `bad_response`; an empty body (204) is parsed as `undefined`. */
+  schema: S;
 }
 
 export interface HttpClientOptions {
@@ -37,11 +46,26 @@ export class HttpClient {
     this.#opts = opts;
   }
 
-  async getJson<T>(path: string, options: RequestOptions = {}): Promise<T> {
-    return this.requestJson<T>(path, { ...options, method: options.method ?? "GET" });
+  getJson<S extends z.ZodType>(path: string, options: JsonRequestOptions<S>): Promise<z.output<S>> {
+    return this.requestJson(path, { ...options, method: options.method ?? "GET" });
   }
 
-  async requestJson<T>(path: string, options: RequestOptions = {}): Promise<T> {
+  async requestJson<S extends z.ZodType>(
+    path: string,
+    options: JsonRequestOptions<S>,
+  ): Promise<z.output<S>> {
+    const body = await this.#request(path, options);
+    // Its own notes record only to log what the schema left out (lib/upstream.ts's lenientArray):
+    // the agent hears of it through the result's notice, whoever runs the server through here.
+    const seen: CallNotes = {};
+    const data = callNotes.run(seen, () => parseUpstream(options.schema, body, path));
+    if (seen.dropped)
+      this.#opts.logger.warn(`left out ${seen.dropped} malformed entries of ${path}`);
+    note(seen);
+    return data;
+  }
+
+  async #request(path: string, options: RequestOptions): Promise<unknown> {
     const url = this.#buildUrl(path, options.query);
     // An explicit signal, else the current tool call's (lib/cancel.ts) — but only for a GET.
     // RFC 9110: a GET is safe, so abandoning it loses nothing. Any other method may change
@@ -58,7 +82,7 @@ export class HttpClient {
     for (;;) {
       if (this.#opts.beforeRequest) await raceAbort(this.#opts.beforeRequest(signal), signal);
       try {
-        return await this.#once<T>(url, options, timeoutMs);
+        return await this.#once(url, options, timeoutMs);
       } catch (err) {
         const apiErr = err instanceof ApiError ? err : toNetworkError(err);
         if (!apiErr.retryable || attempt >= retries) throw apiErr;
@@ -72,7 +96,7 @@ export class HttpClient {
     }
   }
 
-  async #once<T>(url: string, options: RequestOptions, timeoutMs: number): Promise<T> {
+  async #once(url: string, options: RequestOptions, timeoutMs: number): Promise<unknown> {
     // A plain (ref'd) timer, not AbortSignal.timeout(): that helper's internal
     // timer is deliberately unref'd, so with no other active handle (as in the
     // mocked-fetch tests, and conceivably a real hung request) the event loop
@@ -122,17 +146,16 @@ export class HttpClient {
 
       if (!res.ok) throw await toHttpError(res);
 
-      if (res.status === 204) return undefined as T;
+      if (res.status === 204) return undefined;
       let text: string;
       try {
         text = await res.text();
       } catch (err) {
         throw abortError(err);
       }
-      if (text.length === 0) return undefined as T;
-      let parsed: unknown;
+      if (text.length === 0) return undefined;
       try {
-        parsed = JSON.parse(text);
+        return JSON.parse(text) as unknown;
       } catch (err) {
         throw new ApiError({
           code: "bad_response",
@@ -140,7 +163,6 @@ export class HttpClient {
           cause: err,
         });
       }
-      return parsed as T;
     } finally {
       clearTimeout(timer);
     }

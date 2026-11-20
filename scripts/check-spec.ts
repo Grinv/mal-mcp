@@ -4,13 +4,13 @@
 // both never shows up in the diff, and that is how every episode image's `null` emptied
 // get_anime_episodes. So this compares the spec with the code, two ways:
 //
-// 1. Static: each Raw* type in src/lib/format.ts against the response schema of every endpoint
-//    it parses (RAW_SOURCES below — keep it in step when a shaper or endpoint is added). Fails
-//    on a type the spec doesn't allow or a field the spec marks nullable that we type without
-//    null. Fields we declare that an endpoint doesn't send are listed for reading, not failed:
-//    most are expected (detail-only fields on list endpoints, anime-only fields on a shared
-//    anime/manga type, name/title alternatives on a shared ref type), but a renamed field the
-//    shaper still reads would show up there as silently undefined.
+// 1. Static: what each raw*Schema input schema in src/lib/format.ts accepts (its z.input type,
+//    read through the TS compiler) against the response schema of every endpoint it parses
+//    (RAW_SOURCES below — keep it in step when a shaper or endpoint is added). Fails on a type
+//    the spec doesn't allow or a field the spec marks nullable that the schema doesn't accept
+//    null for. Fields we declare that an endpoint doesn't send are listed for reading, not
+//    failed: most are expected (anime-only fields on a shared anime/manga ref type), but a
+//    renamed field the shaper still reads would show up there as silently undefined.
 // 2. Behavioural: every Tenrai read tool through the real server, every request answered with a
 //    response generated from the spec — once fully populated, once with every nullable field
 //    null. Fails on an error result, a dropped entry (`notice`), or a request to a path the spec
@@ -110,68 +110,96 @@ function shape(s: Schema | undefined): {
   }
   return out;
 }
+function responseBody(path: string) {
+  return shape(spec.paths[path]?.get.responses["200"]?.content["application/json"]?.schema);
+}
 function responseData(path: string, list: boolean): Schema | undefined {
-  const body = shape(spec.paths[path]?.get.responses["200"]?.content["application/json"]?.schema);
-  const data = body.props.data;
+  const data = responseBody(path).props.data;
   return list ? shape(data).items : data;
 }
 
 // ---- 1. static ---------------------------------------------------------------------------------
 
-// Each Raw* type, with every endpoint whose `data` (or `data[]` item) it parses.
-const RAW_SOURCES: [raw: string, path: string, list: boolean][] = [
-  ["RawAnime", "/anime/{id}/full", false],
-  ["RawAnime", "/anime", true],
-  ["RawAnime", "/top/anime", true],
-  ["RawAnime", "/seasons/now", true],
-  ["RawAnime", "/schedules", true],
-  ["RawManga", "/manga/{id}/full", false],
-  ["RawManga", "/manga", true],
-  ["RawManga", "/top/manga", true],
-  ["RawCharacter", "/anime/{id}/characters", true],
-  ["RawCharacter", "/manga/{id}/characters", true],
-  ["RawRecommendation", "/anime/{id}/recommendations", true],
-  ["RawRecommendation", "/manga/{id}/recommendations", true],
-  ["RawRecentRecommendation", "/recommendations/anime", true],
-  ["RawReview", "/anime/{id}/reviews", true],
-  ["RawReview", "/manga/{id}/reviews", true],
-  ["RawEpisode", "/anime/{id}/episodes", true],
-  ["RawGenre", "/genres/anime", true],
-  ["RawCharacterEntity", "/characters/{id}/full", false],
-  ["RawCharacterEntity", "/characters", true],
-  ["RawCharacterEntity", "/top/characters", true],
-  ["RawPersonEntity", "/people/{id}/full", false],
-  ["RawPersonEntity", "/people", true],
-  ["RawPersonEntity", "/top/people", true],
-  ["RawStaff", "/anime/{id}/staff", true],
-  ["RawStatistics", "/anime/{id}/statistics", false],
-  ["RawStatistics", "/manga/{id}/statistics", false],
-  ["RawProducer", "/producers/{id}/full", false],
-  ["RawProducer", "/producers", true],
-  ["RawMagazine", "/magazines", true],
-  ["RawAnimeVideos", "/anime/{id}/videos", false],
-  ["RawSeasonEntry", "/seasons", true],
-  ["RawNewsItem", "/anime/{id}/news", true],
-  ["RawNewsItem", "/news", true],
-  ["RawStack", "/stacks", true],
-  ["RawStack", "/stacks/{id}", false],
-  ["RawStack", "/anime/{id}/stacks", true],
+// Each input schema, with every endpoint whose `data` (or `data[]` item) it parses.
+const RAW_SOURCES: [schema: string, path: string, list: boolean][] = [
+  ["rawAnimeFullSchema", "/anime/{id}/full", false],
+  ["rawAnimeFullSchema", "/random/anime", false],
+  ["rawAnimeSchema", "/anime", true],
+  ["rawAnimeSchema", "/top/anime", true],
+  ["rawAnimeSchema", "/seasons/now", true],
+  ["rawAnimeSchema", "/schedules", true],
+  ["rawMangaFullSchema", "/manga/{id}/full", false],
+  ["rawMangaFullSchema", "/random/manga", false],
+  ["rawMangaSchema", "/manga", true],
+  ["rawMangaSchema", "/top/manga", true],
+  ["rawPaginationSchema", "/anime", false],
+  ["rawCharacterSchema", "/anime/{id}/characters", true],
+  ["rawCharacterSchema", "/manga/{id}/characters", true],
+  ["rawRecommendationSchema", "/anime/{id}/recommendations", true],
+  ["rawRecommendationSchema", "/manga/{id}/recommendations", true],
+  ["rawRecentRecommendationSchema", "/recommendations/anime", true],
+  ["rawReviewSchema", "/anime/{id}/reviews", true],
+  ["rawReviewSchema", "/manga/{id}/reviews", true],
+  ["rawEpisodeSchema", "/anime/{id}/episodes", true],
+  ["rawGenreSchema", "/genres/anime", true],
+  ["rawCharacterFullSchema", "/characters/{id}/full", false],
+  ["rawCharacterFullSchema", "/random/characters", false],
+  ["rawCharacterEntitySchema", "/characters", true],
+  ["rawCharacterEntitySchema", "/top/characters", true],
+  ["rawPersonFullSchema", "/people/{id}/full", false],
+  ["rawPersonFullSchema", "/random/people", false],
+  ["rawPersonEntitySchema", "/people", true],
+  ["rawPersonEntitySchema", "/top/people", true],
+  ["rawStaffSchema", "/anime/{id}/staff", true],
+  ["rawStatisticsSchema", "/anime/{id}/statistics", false],
+  ["rawStatisticsSchema", "/manga/{id}/statistics", false],
+  ["rawProducerFullSchema", "/producers/{id}/full", false],
+  ["rawProducerSchema", "/producers", true],
+  ["rawMagazineSchema", "/magazines", true],
+  ["rawAnimeVideosSchema", "/anime/{id}/videos", false],
+  ["rawSeasonEntrySchema", "/seasons", true],
+  ["rawNewsItemSchema", "/anime/{id}/news", true],
+  ["rawNewsItemSchema", "/news", true],
+  ["rawStackSchema", "/stacks", true],
+  ["rawStackFullSchema", "/stacks/{id}", false],
+  ["rawStackSchema", "/anime/{id}/stacks", true],
 ];
 
 const failures: string[] = [];
 const notes: string[] = [];
 const formatFile = join(root, "src", "lib", "format.ts");
-const program = ts.createProgram([formatFile], {
+// The types to compare are z.input<typeof schema>: what each schema accepts, nulls included. A
+// virtual module (never written to disk) spells them out for the compiler.
+const typesFile = join(root, "scripts", "check-spec.types.ts");
+const schemaNames = [...new Set(RAW_SOURCES.map(([name]) => name))];
+const typesSource =
+  `import type { z } from "zod";\nimport type * as F from "../src/lib/format.ts";\n` +
+  schemaNames.map((n) => `export type ${n} = z.input<typeof F.${n}>;`).join("\n");
+const options: ts.CompilerOptions = {
   allowImportingTsExtensions: true,
   noEmit: true,
   strict: true,
   module: ts.ModuleKind.NodeNext,
   moduleResolution: ts.ModuleResolutionKind.NodeNext,
-});
+};
+const host = ts.createCompilerHost(options);
+const { getSourceFile, fileExists, readFile } = host;
+host.getSourceFile = (name, lang, ...rest) =>
+  name === typesFile
+    ? ts.createSourceFile(name, typesSource, lang)
+    : getSourceFile.call(host, name, lang, ...rest);
+host.fileExists = (name) => name === typesFile || fileExists.call(host, name);
+host.readFile = (name) => (name === typesFile ? typesSource : readFile.call(host, name));
+const program = ts.createProgram([typesFile], options, host);
 const checker = program.getTypeChecker();
-const interfaces = new Map<string, ts.InterfaceDeclaration>();
-ts.forEachChild(program.getSourceFile(formatFile)!, (n) => {
-  if (ts.isInterfaceDeclaration(n)) interfaces.set(n.name.text, n);
+const exported = new Set(
+  checker
+    .getExportsOfModule(checker.getSymbolAtLocation(program.getSourceFile(formatFile)!)!)
+    .map((s) => s.getName()),
+);
+const aliases = new Map<string, ts.TypeAliasDeclaration>();
+ts.forEachChild(program.getSourceFile(typesFile)!, (n) => {
+  if (ts.isTypeAliasDeclaration(n)) aliases.set(n.name.text, n);
 });
 
 /** A TS property type's kinds (string/number/boolean/object/array/null) and its element or
@@ -189,7 +217,8 @@ function kindsOf(t: ts.Type): { kinds: Set<string>; inner?: ts.Type } {
     else if (checker.isArrayType(u)) {
       kinds.add("array");
       inner = checker.getTypeArguments(u as ts.TypeReference)[0];
-    } else if (f & ts.TypeFlags.Object) {
+    } else if (f & (ts.TypeFlags.Object | ts.TypeFlags.Intersection)) {
+      // A z.looseObject()'s input is an intersection with its `[k: string]: unknown` catchall.
       kinds.add("object");
       inner = u;
     }
@@ -216,10 +245,10 @@ function compareType(t: ts.Type, s: Schema | undefined, path: string, where: str
       }
     }
     if (spec.nullable && !kinds.has("null")) {
-      failures.push(`${where}: ${field} — spec marks it nullable, the Raw type has no null`);
+      failures.push(`${where}: ${field} — spec marks it nullable, the input schema rejects null`);
     }
     const isObject = (x: ts.Type | undefined) =>
-      x && x.flags & ts.TypeFlags.Object && !checker.isArrayType(x);
+      x && x.flags & (ts.TypeFlags.Object | ts.TypeFlags.Intersection) && !checker.isArrayType(x);
     if (isObject(inner)) {
       compareType(
         inner!,
@@ -231,12 +260,21 @@ function compareType(t: ts.Type, s: Schema | undefined, path: string, where: str
   }
 }
 
-for (const [raw, path, list] of RAW_SOURCES) {
-  const decl = interfaces.get(raw);
-  if (!decl) failures.push(`RAW_SOURCES names ${raw}, which src/lib/format.ts doesn't declare`);
+for (const [name, path, list] of RAW_SOURCES) {
+  const decl = aliases.get(name);
+  if (!exported.has(name) || !decl)
+    failures.push(`RAW_SOURCES names ${name}, which src/lib/format.ts doesn't export`);
   else if (!spec.paths[path])
     failures.push(`RAW_SOURCES names ${path}, which the spec doesn't have`);
-  else compareType(checker.getTypeAtLocation(decl), responseData(path, list), raw, path);
+  else {
+    const data = name === "rawPaginationSchema" ? responseBody(path).props.pagination : undefined;
+    compareType(
+      checker.getTypeFromTypeNode(decl.type),
+      data ?? responseData(path, list),
+      name,
+      path,
+    );
+  }
 }
 
 // ---- 2. behavioural ----------------------------------------------------------------------------
