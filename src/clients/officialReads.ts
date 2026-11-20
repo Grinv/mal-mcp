@@ -319,9 +319,8 @@ export class OfficialReadsClient {
       // Same reasoning as tenrai.ts's #list guard: a 200 with no `data` array must surface as an
       // upstream failure, not as "res.data.filter is not a function" reaching the agent.
       throw new ApiError({
-        code: "server_error",
+        code: "bad_response",
         message: `Upstream returned a response with no data for ${path}`,
-        retryable: true,
       });
     }
     const nodes = p.sfw ? res.data.filter((d) => isSfw(d.node)) : res.data;

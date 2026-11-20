@@ -1,10 +1,11 @@
 // Read-only tools backed by Tenrai (no credentials required). Each tool maps a
-// validated input to one TenraiClient call; `reply` wraps that call in the shared
-// guard/jsonResult plumbing so the handlers stay one-liners. Descriptions and
+// validated input to one TenraiClient call (registerTools wraps the result and any
+// failure), so the handlers stay one-liners. Descriptions and
 // per-field `.describe()` text are written for the calling model: they explain
 // when to use a tool and the meaning/units of every parameter.
 import { z } from "zod";
 import type { McpServer } from "@modelcontextprotocol/server";
+import type { Logger } from "../lib/logger.ts";
 import type { TenraiClient } from "../clients/tenrai.ts";
 import {
   ANIME_MEDIA_TYPES,
@@ -31,8 +32,6 @@ import {
   STACK_ORDER_BY,
   STACK_TYPES,
 } from "../clients/tenraiEnums.ts";
-import { jsonResult, type ToolResult } from "../lib/result.ts";
-import { guard } from "./guard.ts";
 import { defineTool, registerTools } from "./spec.ts";
 import {
   animeDetailSchema,
@@ -273,11 +272,7 @@ const stackListParams = {
   page: page.optional(),
 };
 
-/** Run a client call and wrap its result (or any failure) as a tool result. */
-const reply = (fn: () => Promise<Record<string, unknown>>): Promise<ToolResult> =>
-  guard(async () => jsonResult(await fn()));
-
-export function registerReadTools(server: McpServer, tenrai: TenraiClient): void {
+export function registerReadTools(server: McpServer, tenrai: TenraiClient, logger: Logger): void {
   const tools = [
     defineTool({
       name: "search_anime",
@@ -342,7 +337,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
         .refine(notBothQAndLetter, notBothQAndLetterError),
       outputSchema: listPageSchema(animeSummarySchema),
       annotations: READ_ONLY,
-      handler: (args) => reply(() => tenrai.searchAnime(args)),
+      handler: (args) => tenrai.searchAnime(args),
     }),
     defineTool({
       name: "search_manga",
@@ -406,7 +401,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
         .refine(notBothQAndLetter, notBothQAndLetterError),
       outputSchema: listPageSchema(mangaSummarySchema),
       annotations: READ_ONLY,
-      handler: (args) => reply(() => tenrai.searchManga(args)),
+      handler: (args) => tenrai.searchManga(args),
     }),
     defineTool({
       name: "get_anime",
@@ -428,7 +423,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       }),
       outputSchema: animeDetailSchema,
       annotations: READ_ONLY,
-      handler: ({ id, sfw, sfw_strict }) => reply(() => tenrai.getAnime(id, sfw, sfw_strict)),
+      handler: ({ id, sfw, sfw_strict }) => tenrai.getAnime(id, sfw, sfw_strict),
     }),
     defineTool({
       name: "get_manga",
@@ -448,7 +443,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       }),
       outputSchema: mangaDetailSchema,
       annotations: READ_ONLY,
-      handler: ({ id, sfw, sfw_strict }) => reply(() => tenrai.getManga(id, sfw, sfw_strict)),
+      handler: ({ id, sfw, sfw_strict }) => tenrai.getManga(id, sfw, sfw_strict),
     }),
     defineTool({
       name: "get_anime_characters",
@@ -459,7 +454,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       inputSchema: z.strictObject({ id: malId }),
       outputSchema: charactersSchema,
       annotations: READ_ONLY,
-      handler: ({ id }) => reply(() => tenrai.getAnimeCharacters(id)),
+      handler: ({ id }) => tenrai.getAnimeCharacters(id),
     }),
     defineTool({
       name: "get_manga_characters",
@@ -469,7 +464,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       inputSchema: z.strictObject({ id: malId }),
       outputSchema: charactersSchema,
       annotations: READ_ONLY,
-      handler: ({ id }) => reply(() => tenrai.getMangaCharacters(id)),
+      handler: ({ id }) => tenrai.getMangaCharacters(id),
     }),
     defineTool({
       name: "get_anime_episodes",
@@ -480,7 +475,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       inputSchema: z.strictObject({ id: malId, page: page.optional() }),
       outputSchema: episodesSchema,
       annotations: READ_ONLY,
-      handler: ({ id, page: pg }) => reply(() => tenrai.getAnimeEpisodes(id, pg)),
+      handler: ({ id, page: pg }) => tenrai.getAnimeEpisodes(id, pg),
     }),
     defineTool({
       name: "get_anime_videos",
@@ -494,7 +489,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       inputSchema: z.strictObject({ id: malId }),
       outputSchema: animeVideosSchema,
       annotations: READ_ONLY,
-      handler: ({ id }) => reply(() => tenrai.getAnimeVideos(id)),
+      handler: ({ id }) => tenrai.getAnimeVideos(id),
     }),
     defineTool({
       name: "get_anime_recommendations",
@@ -515,8 +510,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       }),
       outputSchema: recommendationsSchema,
       annotations: READ_ONLY,
-      handler: ({ id, sfw, sfw_strict }) =>
-        reply(() => tenrai.getAnimeRecommendations(id, sfw, sfw_strict)),
+      handler: ({ id, sfw, sfw_strict }) => tenrai.getAnimeRecommendations(id, sfw, sfw_strict),
     }),
     defineTool({
       name: "get_recent_anime_recommendations",
@@ -534,7 +528,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       }),
       outputSchema: recentRecommendationsSchema,
       annotations: READ_ONLY,
-      handler: (args) => reply(() => tenrai.getRecentAnimeRecommendations(args)),
+      handler: (args) => tenrai.getRecentAnimeRecommendations(args),
     }),
     defineTool({
       name: "get_anime_reviews",
@@ -559,9 +553,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       outputSchema: reviewsSchema,
       annotations: READ_ONLY,
       handler: ({ id, limit: lim, page: pg, sort, preliminary, spoilers, sentiment }) =>
-        reply(() =>
-          tenrai.getAnimeReviews(id, lim, { page: pg, sort, preliminary, spoilers, sentiment }),
-        ),
+        tenrai.getAnimeReviews(id, lim, { page: pg, sort, preliminary, spoilers, sentiment }),
     }),
     defineTool({
       name: "get_manga_recommendations",
@@ -582,8 +574,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       }),
       outputSchema: recommendationsSchema,
       annotations: READ_ONLY,
-      handler: ({ id, sfw, sfw_strict }) =>
-        reply(() => tenrai.getMangaRecommendations(id, sfw, sfw_strict)),
+      handler: ({ id, sfw, sfw_strict }) => tenrai.getMangaRecommendations(id, sfw, sfw_strict),
     }),
     defineTool({
       name: "get_recent_manga_recommendations",
@@ -601,7 +592,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       }),
       outputSchema: recentRecommendationsSchema,
       annotations: READ_ONLY,
-      handler: (args) => reply(() => tenrai.getRecentMangaRecommendations(args)),
+      handler: (args) => tenrai.getRecentMangaRecommendations(args),
     }),
     defineTool({
       name: "get_manga_reviews",
@@ -627,9 +618,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       outputSchema: reviewsSchema,
       annotations: READ_ONLY,
       handler: ({ id, limit: lim, page: pg, sort, preliminary, spoilers, sentiment }) =>
-        reply(() =>
-          tenrai.getMangaReviews(id, lim, { page: pg, sort, preliminary, spoilers, sentiment }),
-        ),
+        tenrai.getMangaReviews(id, lim, { page: pg, sort, preliminary, spoilers, sentiment }),
     }),
     defineTool({
       name: "get_top_anime",
@@ -657,7 +646,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       }),
       outputSchema: listPageSchema(animeSummarySchema),
       annotations: READ_ONLY,
-      handler: (args) => reply(() => tenrai.getTopAnime(args)),
+      handler: (args) => tenrai.getTopAnime(args),
     }),
     defineTool({
       name: "get_top_manga",
@@ -688,7 +677,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       }),
       outputSchema: listPageSchema(mangaSummarySchema),
       annotations: READ_ONLY,
-      handler: (args) => reply(() => tenrai.getTopManga(args)),
+      handler: (args) => tenrai.getTopManga(args),
     }),
     defineTool({
       name: "get_seasonal_anime",
@@ -705,7 +694,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       }),
       outputSchema: listPageSchema(animeSummarySchema),
       annotations: READ_ONLY,
-      handler: (args) => reply(() => tenrai.getSeason(args)),
+      handler: (args) => tenrai.getSeason(args),
     }),
     defineTool({
       name: "get_anime_schedule",
@@ -732,17 +721,15 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       outputSchema: listPageSchema(animeSummarySchema),
       annotations: READ_ONLY,
       handler: ({ day, limit: lim, sfw, sfw_strict, kids, unapproved: u, page: pg }) =>
-        reply(() =>
-          tenrai.getSchedule({
-            day,
-            limit: lim,
-            sfw,
-            sfw_strict,
-            kids,
-            unapproved: u,
-            page: pg,
-          }),
-        ),
+        tenrai.getSchedule({
+          day,
+          limit: lim,
+          sfw,
+          sfw_strict,
+          kids,
+          unapproved: u,
+          page: pg,
+        }),
     }),
     defineTool({
       name: "get_anime_genres",
@@ -754,8 +741,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       inputSchema: z.strictObject({ filter: genreFilter.optional(), ...sfwParams }),
       outputSchema: genresSchema,
       annotations: READ_ONLY,
-      handler: ({ filter, sfw, sfw_strict }) =>
-        reply(() => tenrai.getAnimeGenres(filter, sfw, sfw_strict)),
+      handler: ({ filter, sfw, sfw_strict }) => tenrai.getAnimeGenres(filter, sfw, sfw_strict),
     }),
     defineTool({
       name: "get_manga_genres",
@@ -767,8 +753,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       inputSchema: z.strictObject({ filter: genreFilter.optional(), ...sfwParams }),
       outputSchema: genresSchema,
       annotations: READ_ONLY,
-      handler: ({ filter, sfw, sfw_strict }) =>
-        reply(() => tenrai.getMangaGenres(filter, sfw, sfw_strict)),
+      handler: ({ filter, sfw, sfw_strict }) => tenrai.getMangaGenres(filter, sfw, sfw_strict),
     }),
 
     // ---- characters & people (Tier 1) ----------------------------------------
@@ -790,7 +775,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       }),
       outputSchema: listPageSchema(characterEntitySchema),
       annotations: READ_ONLY,
-      handler: (args) => reply(() => tenrai.searchCharacters(args)),
+      handler: (args) => tenrai.searchCharacters(args),
     }),
     defineTool({
       name: "get_character",
@@ -806,7 +791,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       }),
       outputSchema: characterEntitySchema,
       annotations: READ_ONLY,
-      handler: ({ id, sfw, sfw_strict }) => reply(() => tenrai.getCharacter(id, sfw, sfw_strict)),
+      handler: ({ id, sfw, sfw_strict }) => tenrai.getCharacter(id, sfw, sfw_strict),
     }),
     defineTool({
       name: "search_people",
@@ -824,7 +809,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       }),
       outputSchema: listPageSchema(personEntitySchema),
       annotations: READ_ONLY,
-      handler: (args) => reply(() => tenrai.searchPeople(args)),
+      handler: (args) => tenrai.searchPeople(args),
     }),
     defineTool({
       name: "get_person",
@@ -855,7 +840,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       outputSchema: personEntitySchema,
       annotations: READ_ONLY,
       handler: ({ id, sfw, sfw_strict, full_credits }) =>
-        reply(() => tenrai.getPerson(id, sfw, sfw_strict, full_credits)),
+        tenrai.getPerson(id, sfw, sfw_strict, full_credits),
     }),
     defineTool({
       name: "get_anime_staff",
@@ -867,7 +852,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       inputSchema: z.strictObject({ id: malId }),
       outputSchema: staffSchema,
       annotations: READ_ONLY,
-      handler: ({ id }) => reply(() => tenrai.getAnimeStaff(id)),
+      handler: ({ id }) => tenrai.getAnimeStaff(id),
     }),
 
     // ---- discovery & statistics (Tier 2) -------------------------------------
@@ -884,7 +869,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       inputSchema: z.strictObject({ ...sfwParams }),
       outputSchema: animeDetailSchema,
       annotations: READ_ONLY,
-      handler: ({ sfw, sfw_strict }) => reply(() => tenrai.getRandomAnime(sfw, sfw_strict)),
+      handler: ({ sfw, sfw_strict }) => tenrai.getRandomAnime(sfw, sfw_strict),
     }),
     defineTool({
       name: "get_random_manga",
@@ -897,7 +882,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       inputSchema: z.strictObject({ ...sfwParams }),
       outputSchema: mangaDetailSchema,
       annotations: READ_ONLY,
-      handler: ({ sfw, sfw_strict }) => reply(() => tenrai.getRandomManga(sfw, sfw_strict)),
+      handler: ({ sfw, sfw_strict }) => tenrai.getRandomManga(sfw, sfw_strict),
     }),
     defineTool({
       name: "get_upcoming_season",
@@ -911,7 +896,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       }),
       outputSchema: listPageSchema(animeSummarySchema),
       annotations: READ_ONLY,
-      handler: (args) => reply(() => tenrai.getUpcomingSeason(args)),
+      handler: (args) => tenrai.getUpcomingSeason(args),
     }),
     defineTool({
       name: "get_anime_statistics",
@@ -924,7 +909,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       inputSchema: z.strictObject({ id: malId }),
       outputSchema: statisticsSchema,
       annotations: READ_ONLY,
-      handler: ({ id }) => reply(() => tenrai.getAnimeStatistics(id)),
+      handler: ({ id }) => tenrai.getAnimeStatistics(id),
     }),
     defineTool({
       name: "get_manga_statistics",
@@ -936,7 +921,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       inputSchema: z.strictObject({ id: malId }),
       outputSchema: statisticsSchema,
       annotations: READ_ONLY,
-      handler: ({ id }) => reply(() => tenrai.getMangaStatistics(id)),
+      handler: ({ id }) => tenrai.getMangaStatistics(id),
     }),
 
     // ---- broader surface (Tier 3) --------------------------------------------
@@ -958,7 +943,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       }),
       outputSchema: listPageSchema(producerSchema),
       annotations: READ_ONLY,
-      handler: (args) => reply(() => tenrai.getProducers(args)),
+      handler: (args) => tenrai.getProducers(args),
     }),
     defineTool({
       name: "get_producer",
@@ -970,7 +955,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       inputSchema: z.strictObject({ id: malId }),
       outputSchema: producerDetailSchema,
       annotations: READ_ONLY,
-      handler: ({ id }) => reply(() => tenrai.getProducer(id)),
+      handler: ({ id }) => tenrai.getProducer(id),
     }),
     defineTool({
       name: "get_magazines",
@@ -989,7 +974,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       }),
       outputSchema: listPageSchema(magazineSchema),
       annotations: READ_ONLY,
-      handler: (args) => reply(() => tenrai.getMagazines(args)),
+      handler: (args) => tenrai.getMagazines(args),
     }),
     defineTool({
       name: "get_top_people",
@@ -1000,7 +985,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       inputSchema: z.strictObject({ limit: limit.optional(), page: page.optional() }),
       outputSchema: listPageSchema(personEntitySchema),
       annotations: READ_ONLY,
-      handler: (args) => reply(() => tenrai.getTopPeople(args)),
+      handler: (args) => tenrai.getTopPeople(args),
     }),
     defineTool({
       name: "get_top_characters",
@@ -1011,7 +996,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       inputSchema: z.strictObject({ limit: limit.optional(), page: page.optional() }),
       outputSchema: listPageSchema(characterEntitySchema),
       annotations: READ_ONLY,
-      handler: (args) => reply(() => tenrai.getTopCharacters(args)),
+      handler: (args) => tenrai.getTopCharacters(args),
     }),
 
     // ---- curated extras ------------------------------------------------------
@@ -1025,7 +1010,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       inputSchema: z.strictObject({}),
       outputSchema: seasonsListSchema,
       annotations: READ_ONLY,
-      handler: () => reply(() => tenrai.getSeasonsList()),
+      handler: () => tenrai.getSeasonsList(),
     }),
     defineTool({
       name: "get_random_character",
@@ -1038,7 +1023,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       inputSchema: z.strictObject({}),
       outputSchema: characterEntitySchema,
       annotations: READ_ONLY,
-      handler: () => reply(() => tenrai.getRandomCharacter()),
+      handler: () => tenrai.getRandomCharacter(),
     }),
     defineTool({
       name: "get_random_person",
@@ -1051,7 +1036,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       inputSchema: z.strictObject({}),
       outputSchema: personEntitySchema,
       annotations: READ_ONLY,
-      handler: () => reply(() => tenrai.getRandomPerson()),
+      handler: () => tenrai.getRandomPerson(),
     }),
     defineTool({
       name: "get_anime_news",
@@ -1069,8 +1054,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       }),
       outputSchema: listPageSchema(newsItemSchema),
       annotations: READ_ONLY,
-      handler: ({ id, page: pg, sfw, sfw_strict }) =>
-        reply(() => tenrai.getAnimeNews(id, pg, sfw, sfw_strict)),
+      handler: ({ id, page: pg, sfw, sfw_strict }) => tenrai.getAnimeNews(id, pg, sfw, sfw_strict),
     }),
     defineTool({
       name: "get_manga_news",
@@ -1088,8 +1072,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       }),
       outputSchema: listPageSchema(newsItemSchema),
       annotations: READ_ONLY,
-      handler: ({ id, page: pg, sfw, sfw_strict }) =>
-        reply(() => tenrai.getMangaNews(id, pg, sfw, sfw_strict)),
+      handler: ({ id, page: pg, sfw, sfw_strict }) => tenrai.getMangaNews(id, pg, sfw, sfw_strict),
     }),
     // ---- Interest Stacks (user-curated MAL lists) ----------------------------
 
@@ -1117,7 +1100,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       }),
       outputSchema: stacksSchema,
       annotations: READ_ONLY,
-      handler: (args) => reply(() => tenrai.getStacks(args)),
+      handler: (args) => tenrai.getStacks(args),
     }),
     defineTool({
       name: "get_interest_stack",
@@ -1136,7 +1119,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       }),
       outputSchema: stackDetailSchema,
       annotations: READ_ONLY,
-      handler: ({ id, sfw, sfw_strict }) => reply(() => tenrai.getStack(id, sfw, sfw_strict)),
+      handler: ({ id, sfw, sfw_strict }) => tenrai.getStack(id, sfw, sfw_strict),
     }),
     defineTool({
       name: "get_anime_interest_stacks",
@@ -1154,7 +1137,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       }),
       outputSchema: stacksSchema,
       annotations: READ_ONLY,
-      handler: ({ id, ...p }) => reply(() => tenrai.getAnimeStacks(id, p)),
+      handler: ({ id, ...p }) => tenrai.getAnimeStacks(id, p),
     }),
     defineTool({
       name: "get_manga_interest_stacks",
@@ -1171,7 +1154,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       }),
       outputSchema: stacksSchema,
       annotations: READ_ONLY,
-      handler: ({ id, ...p }) => reply(() => tenrai.getMangaStacks(id, p)),
+      handler: ({ id, ...p }) => tenrai.getMangaStacks(id, p),
     }),
     defineTool({
       name: "get_news",
@@ -1196,9 +1179,9 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient): void
       }),
       outputSchema: listPageSchema(newsItemSchema),
       annotations: READ_ONLY,
-      handler: (args) => reply(() => tenrai.getNews(args)),
+      handler: (args) => tenrai.getNews(args),
     }),
   ];
 
-  registerTools(server, tools);
+  registerTools(server, tools, logger);
 }

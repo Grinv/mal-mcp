@@ -1,6 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { TtlCache } from "../lib/cache.ts";
+import { ApiError } from "../lib/errors.ts";
+
+const outage = () => new ApiError({ code: "server_error", message: "upstream down" });
 
 const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -16,15 +19,47 @@ test("wrap caches and reuses the fresh value", async () => {
   assert.equal(calls, 1);
 });
 
-test("wrapStaleOnError serves the stale value when compute fails", async (t) => {
+test("wrapStaleOnError serves the stale value when the upstream has an outage", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
   const cache = new TtlCache<number>(1); // 1ms TTL → expires almost immediately
   await cache.wrapStaleOnError("k", async () => 1);
   t.mock.timers.tick(5);
   const v = await cache.wrapStaleOnError("k", async () => {
-    throw new Error("upstream down");
+    throw outage();
   });
   assert.equal(v, 1);
+});
+
+// A 404 (or 400/401) is the upstream's answer: an old copy would contradict it. Before errors.ts
+// KIND, any failure served the stale copy, so a deleted entry kept "existing".
+test("wrapStaleOnError never serves stale data over an authoritative answer or a bug", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const cache = new TtlCache<number>(1);
+  await cache.wrapStaleOnError("k", async () => 1);
+  t.mock.timers.tick(5);
+  for (const err of [
+    new ApiError({ code: "not_found", message: "gone" }),
+    new ApiError({ code: "bad_request", message: "bad" }),
+    new Error("shaper bug"),
+  ]) {
+    await assert.rejects(
+      () =>
+        cache.wrapStaleOnError("k", async () => {
+          throw err;
+        }),
+      (e: unknown) => e === err,
+    );
+  }
+});
+
+test("wrapStaleOnError stops serving a copy more than a day past expiry", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const cache = new TtlCache<number>(1);
+  await cache.wrapStaleOnError("k", async () => 1);
+  t.mock.timers.tick(24 * 60 * 60 * 1000); // exactly a day past expiry: still served
+  assert.equal(await cache.wrapStaleOnError("k", async () => Promise.reject(outage())), 1);
+  t.mock.timers.tick(2);
+  await assert.rejects(() => cache.wrapStaleOnError("k", async () => Promise.reject(outage())));
 });
 
 test("wrapStaleOnError rethrows when nothing was ever cached", async () => {
@@ -91,7 +126,7 @@ test("wrapStaleOnError: concurrent failures each independently fall back to the 
   let calls = 0;
   const failing = async () => {
     calls += 1;
-    throw new Error("upstream down");
+    throw outage();
   };
   const [a, b] = await Promise.all([
     cache.wrapStaleOnError("k", failing),

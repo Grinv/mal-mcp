@@ -237,6 +237,7 @@ export class MalAuthManager {
           message:
             "MyAnimeList rejected the stored refresh token; it has expired or been revoked. " +
             "Run the login_mal tool to re-authorize.",
+          hint: "refresh_token_rejected",
           cause: err,
         });
       }
@@ -258,6 +259,11 @@ export class MalAuthManager {
   /** The localhost Redirect URI the MAL app must be registered with. */
   get redirectUri(): string {
     return `http://localhost:${this.#oauthPort}/callback`;
+  }
+
+  /** Whether a login can start at all: login_mal needs the MAL API app's Client ID. */
+  hasClientId(): boolean {
+    return Boolean(this.#auth.clientId);
   }
 
   /** Begin an interactive OAuth login and return the authorize URL for the user
@@ -337,6 +343,7 @@ export class MalAuthManager {
         new ApiError({
           code: "bad_request",
           message: "No login in progress; run login_mal first.",
+          hint: "no_login_in_progress",
         }),
       );
     }

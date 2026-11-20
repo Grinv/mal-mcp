@@ -97,7 +97,7 @@ test("throws ApiError when a 200 response body isn't valid JSON", async (t) => {
   await assert.rejects(
     () => client().getJson("thing"),
     (err: unknown) =>
-      err instanceof ApiError && err.code === "unknown" && /invalid JSON/i.test(err.message),
+      err instanceof ApiError && err.code === "bad_response" && /invalid JSON/i.test(err.message),
   );
 });
 

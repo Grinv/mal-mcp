@@ -15,11 +15,19 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Accept `score` up to 10 in `search_anime`/`search_manga` (was 9.99), matching Tenrai's current limit.
 - `hidden_gems` asks Tenrai for highly-rated, little-known titles directly instead of sifting the all-time top 25.
 - `recommend_similar` fetches the picks' scores and genres in one `search_anime` call instead of one `get_anime` per pick.
+- Error texts no longer quote a raw upstream response body, only the upstream's own stated reason.
+- An internal error is logged with its stack and reported as a stable "internal error" instead of its raw message.
+- `login_mal` without `MAL_CLIENT_ID` says to set it, instead of telling the user to run `login_mal`.
 
 ### Added
 
+- Attach every tool error as an RFC 9457 problem in `_meta["io.github.Grinv.mal-mcp/problem"]` (type, title, detail, retryable, upstream status) for client applications; the error text the model reads is its `detail`. See [docs/errors.md](docs/errors.md).
 - Add `min_score`/`max_score` and `min_members`/`max_members` to `get_top_anime`/`get_top_manga`.
 - Add `ids` to `search_anime`/`search_manga`, to fetch several known titles in one call.
+
+### Fixed
+
+- Stop serving a cached anime, manga, character, person or other entry after Tenrai answered that it no longer exists (or that the request was invalid): an old copy now stands in only while Tenrai can't answer, and for at most a day past its expiry.
 
 ## [0.11.0] - 2026-10-22
 

@@ -1,7 +1,10 @@
 // Helpers that build MCP tool results. Tool handlers return these objects;
 // failures become { isError: true } results (never thrown) so the agent
 // receives an actionable message instead of a protocol error.
-import { redact, type ApiError, type ApiErrorHint } from "./errors.ts";
+import { inspect } from "node:util";
+import { ApiError, redact, ToolError, type ApiErrorCode, type ApiErrorHint } from "./errors.ts";
+import type { Logger } from "./logger.ts";
+import { META_PREFIX, REPO_URL } from "../version.ts";
 
 export interface ToolResult {
   content: { type: "text"; text: string }[];
@@ -23,14 +26,69 @@ export function jsonResult(structured: Record<string, unknown>): ToolResult {
   };
 }
 
-export function errorResult(message: string): ToolResult {
-  return { content: [{ type: "text", text: message }], isError: true };
+/**
+ * A tool failure as an RFC 9457 problem details object. MCP has no HTTP
+ * response, so RFC 9457's `status` is unused; the upstream's status goes in
+ * the `upstream_status` extension, and `retryable` says whether trying again
+ * can help. The model reads `detail` as the result text; the whole object
+ * rides in `_meta`, since `structuredContent` is reserved for data matching
+ * the tool's outputSchema.
+ */
+export interface Problem {
+  type: string;
+  title: string;
+  detail: string;
+  retryable: boolean;
+  upstream_status?: number;
 }
 
-/** Translate an upstream ApiError into a friendly, actionable tool error. */
-export function apiErrorToResult(err: ApiError): ToolResult {
-  return errorResult(messageFor(err));
-}
+/** `_meta` key for the Problem on an error result, under this server's prefix. */
+export const PROBLEM_META_KEY = `${META_PREFIX}problem`;
+
+// Each problem type's URI points at its section in docs/errors.md.
+const TYPE_BASE = `${REPO_URL}/blob/main/docs/errors.md#`;
+
+type ProblemCode = ApiErrorCode | "internal" | "not_configured" | "invalid_arguments";
+
+// One entry per problem type (a Record, so the compiler rejects a code without
+// one). `title` is fixed per type, as RFC 9457 requires; no `advice` says
+// "retry": that comes from the occurrence's `retryable`, so text and flag
+// can't disagree.
+const PROBLEMS: Record<ProblemCode, { title: string; advice?: string }> = {
+  unauthorized: {
+    title: "MyAnimeList rejected the access token",
+    advice:
+      "It may be missing or expired. Run the login_mal tool to (re)authorize, or set " +
+      "MAL_CLIENT_ID + MAL_REFRESH_TOKEN to enable automatic token refresh. See docs/auth.md.",
+  },
+  forbidden: {
+    title: "MyAnimeList denied access",
+    advice: "The token may lack the required permissions.",
+  },
+  not_found: { title: "No matching resource was found" },
+  not_modified: { title: "The content has not changed since the last request" },
+  rate_limited: { title: "The upstream service is rate-limiting requests" },
+  server_error: { title: "The upstream service returned an error" },
+  network: {
+    title: "Could not reach the upstream service (network error)",
+    advice: "Check connectivity.",
+  },
+  timeout: { title: "The upstream request timed out" },
+  bad_request: { title: "The request was rejected as invalid" },
+  bad_response: { title: "The upstream service returned an unreadable response" },
+  unknown: { title: "Unexpected error talking to the upstream service" },
+  internal: {
+    title: "Internal error in mal-mcp",
+    advice: "Details are in the server log (stderr); please report it.",
+  },
+  not_configured: { title: "This tool is not configured" },
+  invalid_arguments: { title: "Invalid arguments" },
+};
+
+const RETRY = "Please retry later.";
+
+/** Every problem type; each `type` URI's section must exist in docs/errors.md. */
+export const PROBLEM_CODES = Object.keys(PROBLEMS) as ProblemCode[];
 
 // Prose for each ApiErrorHint — the sole place hint text is authored. Clients (e.g.
 // readFallback.ts) only attach the marker fact; they never construct user-facing copy.
@@ -38,45 +96,71 @@ const HINT_TEXT: Record<ApiErrorHint, string> = {
   client_id_would_help:
     "Tip: setting the MAL_CLIENT_ID environment variable would let this retry via the official " +
     "MAL API when Tenrai has trouble (no login needed) — see docs/auth.md.",
+  fallback_also_failed: "The official MAL API fallback failed too.",
+  refresh_token_rejected:
+    "The stored refresh token has expired or been revoked, so it can't be renewed " +
+    "automatically: run login_mal.",
+  no_login_in_progress: "No login is in progress: run login_mal first.",
 };
 
-function messageFor(err: ApiError): string {
-  const hint = err.hint ? ` ${HINT_TEXT[err.hint]}` : "";
-  return baseMessageFor(err) + hint;
+/**
+ * The one place a failure becomes tool-facing text. An ApiError is described
+ * by its code, status, upstream reason and hint, never by its `message`, which
+ * may hold a raw response body. A ToolError carries its own sentence. Anything
+ * else is a bug in this server: it is logged in full (stack and cause chain)
+ * and the caller gets a stable "internal error".
+ */
+export function toProblem(err: unknown, logger: Logger): Problem {
+  if (err instanceof ToolError) return ownProblem(err.code, err.message);
+  if (err instanceof ApiError) {
+    const { title, advice } = PROBLEMS[err.code];
+    // Nothing else carries these failures' diagnostics (e.g. which field of a MAL response
+    // failed its schema) now that `message` stays out of the text.
+    if (err.code === "unknown" || err.code === "bad_response") {
+      logger.warn(`${err.code} from upstream: ${err.message}`);
+    }
+    const status = err.status ? ` (${err.status})` : "";
+    return {
+      type: TYPE_BASE + err.code,
+      title,
+      detail: [
+        `${title}${status}.`,
+        advice,
+        err.retryable ? RETRY : undefined,
+        err.upstreamReason ? `The upstream said: "${redact(err.upstreamReason)}"` : undefined,
+        err.hint ? HINT_TEXT[err.hint] : undefined,
+      ]
+        .filter(Boolean)
+        .join(" "),
+      retryable: err.retryable,
+      ...(err.status ? { upstream_status: err.status } : {}),
+    };
+  }
+  // A tool error, not a JSON-RPC one: it arises while the tool runs, so the
+  // model must see the call failed (MCP's isError rule). See docs/errors.md#internal.
+  logger.error("internal error in a tool call:", inspect(err)); // the logger redacts
+  return ownProblem("internal");
 }
 
-// `err.message` is upstream-controlled text (an HTTP response body, or a network-layer
-// exception message) — redact() strips anything credential-shaped before it reaches the
-// agent/user, and wrapping it in parens keeps the surrounding sentence's punctuation clean
-// regardless of whether the upstream text itself ends mid-sentence or with its own period.
-function baseMessageFor(err: ApiError): string {
-  switch (err.code) {
-    case "unauthorized":
-      return (
-        "MyAnimeList rejected the access token (401). It may be missing or expired. " +
-        "Run the login_mal tool to (re)authorize, or set MAL_CLIENT_ID + MAL_REFRESH_TOKEN " +
-        "to enable automatic token refresh. See docs/auth.md."
-      );
-    case "forbidden":
-      return "MyAnimeList denied access (403). The token may lack the required permissions.";
-    case "not_found":
-      return "No matching resource was found (404).";
-    case "not_modified":
-      return "The content has not changed since the last request (304).";
-    case "rate_limited":
-      return "Upstream rate limit hit (429). Please retry in a few seconds.";
-    case "server_error":
-      return `The upstream service returned an error (5xx). Please retry later. (${redact(err.message)})`;
-    case "network":
-      return (
-        `Could not reach the upstream service (network error). Check connectivity and ` +
-        `retry. (${redact(err.message)})`
-      );
-    case "timeout":
-      return `The upstream request timed out. Please retry. (${redact(err.message)})`;
-    case "bad_request":
-      return `The request was rejected as invalid: ${redact(err.message)}`;
-    default:
-      return `Unexpected error talking to the upstream service: ${redact(err.message)}`;
-  }
+/** A problem this server raises itself: its own `detail`, or the type's title and advice. */
+function ownProblem(
+  code: "internal" | "not_configured" | "invalid_arguments",
+  detail?: string,
+): Problem {
+  const { title, advice } = PROBLEMS[code];
+  return {
+    type: TYPE_BASE + code,
+    title,
+    detail: detail ?? [`${title}.`, advice].filter(Boolean).join(" "),
+    retryable: false,
+  };
+}
+
+/** An isError tool result: the model reads `detail`; the Problem is `_meta`. */
+export function problemResult(problem: Problem): ToolResult {
+  return {
+    content: [{ type: "text", text: problem.detail }],
+    isError: true,
+    _meta: { [PROBLEM_META_KEY]: problem },
+  };
 }

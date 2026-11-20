@@ -62,9 +62,9 @@ export function buildServer(config: Config, logger: Logger): McpServer {
     },
   );
 
-  registerReadTools(server, tenrai);
-  registerMyListTools(server, mal);
-  registerLoginTools(server, mal);
+  registerReadTools(server, tenrai, logger);
+  registerMyListTools(server, mal, logger);
+  registerLoginTools(server, mal, logger);
   registerPrompts(server, tenrai);
   return server;
 }

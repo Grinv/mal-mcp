@@ -117,7 +117,24 @@ npm run check:api      # live upstream health-check (network)
   server→client log notifications in favor of stderr (SEP-2577); `createLogger()`
   intentionally has no sink parameter — don't reintroduce client-push logging.
 - Tool failures return `{ isError: true }` results (via `guard()` / `result.ts`),
-  never thrown — the agent should get an actionable message.
+  never thrown — the agent should get an actionable message. Three layers:
+  - Classify: clients throw `ApiError` (upstream) with facts only — `code`,
+    `status`, `upstreamReason`, a `hint` — and tool handlers throw
+    `ToolError` (`not_configured`/`invalid_arguments`) with their sentence.
+    errors.ts's `KIND` table decides, per code, whether to retry and whether
+    it's an outage; retry, the official-API fallback and the stale cache all
+    read it, never a list of their own.
+  - Translate: `toProblem()` (result.ts) is the only place a failure becomes
+    tool-facing text, an RFC 9457 problem. All prose lives there (titles,
+    advice, hint sentences, the quoted upstream reason); an ApiError's
+    `message` is for logs only (it may hold a raw response body). Anything
+    else thrown is a bug: logged with its stack, shown as "internal error".
+  - Output: `registerTools()` (tools/spec.ts) wraps every handler in
+    `guard()`, so a handler returns its data or throws. The result's text is
+    the problem's `detail` (what the model reads — it doesn't read `_meta`);
+    the problem itself goes in `_meta["io.github.Grinv.mal-mcp/problem"]`
+    (never `structuredContent`). Each problem type has a section in
+    [docs/errors.md](docs/errors.md) (a test keeps them in step).
 - Every tool declares an `outputSchema` (SEP-2106, MCP structured content) — add
   or reuse a schema in `format.schemas.ts` (or the matching client's loose
   schema, e.g. in `clients/mal.ts`) for any new tool.

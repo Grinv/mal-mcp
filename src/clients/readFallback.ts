@@ -5,7 +5,7 @@
 // itself a beta service (per its own docs) that can have its own outages independent of MAL's —
 // this fallback tier is defense-in-depth against that, not against any one upstream's specific
 // failure mode.
-import { ApiError, type ApiErrorCode } from "../lib/errors.ts";
+import { ApiError, isOutage } from "../lib/errors.ts";
 import type { Logger } from "../lib/logger.ts";
 
 // Structurally satisfied by OfficialReadsClient (see server.ts wiring) — kept as an interface
@@ -62,30 +62,8 @@ export interface ReadFallback {
   animeStatisticsOfficial(id: number): Promise<Record<string, unknown>>;
 }
 
-// Codes meaning "the primary backend is the problem", so asking a *different* backend can
-// plausibly work:
-//  - server_error / timeout / network: Tenrai is broken, slow or unreachable.
-//  - rate_limited: Tenrai's quota is keyed to our IP, while the official API's is keyed to the
-//    Client ID. RateLimiter is also per-process, so two server instances on one machine already
-//    share Tenrai's budget without knowing it — a 429 here says nothing about the official path.
-//    By the time withFallback sees it, http.ts has already exhausted its Retry-After backoff.
-//  - unknown: what http.ts raises for "Upstream returned invalid JSON", i.e. a 200 carrying a CDN
-//    or maintenance HTML page. That is an outage wearing a success status.
-// Everything else (400/401/403/404/422) is a real answer about the request itself, and the
-// official API would answer the same way.
-const UPSTREAM_FAILURE_CODES = new Set<ApiErrorCode>([
-  "server_error",
-  "timeout",
-  "network",
-  "rate_limited",
-  "unknown",
-]);
-
-function isUpstreamFailure(err: unknown): err is ApiError {
-  return err instanceof ApiError && UPSTREAM_FAILURE_CODES.has(err.code);
-}
-
-/** Run `primary`; on a genuine upstream failure (not a real client-side error) with a Client-ID
+/** Run `primary`; on an outage (errors.ts KIND: Tenrai couldn't answer, so a different backend
+ *  plausibly can; a 400/401/403/404/422 is a real answer the official API would repeat) with a Client-ID
  *  fallback configured, retry once via `fallback` instead of throwing. `fallback` always loses
  *  some filtering fidelity vs `primary` (the official API's params don't line up 1:1 with
  *  Tenrai's) — a degraded-mode trade-off, not parity. `onFallback` fires just before that retry,
@@ -102,15 +80,15 @@ export async function withFallback(
   try {
     return await primary();
   } catch (err) {
-    if (!isUpstreamFailure(err)) throw err;
+    if (!isOutage(err)) throw err;
     if (!fallback?.hasClientId()) {
-      // No fallback available for this genuine upstream failure — surface a fact, not prose;
-      // result.ts's messageFor() owns the actual sentence for the "client_id_would_help" hint.
+      // No fallback available for this outage — attach the fact; result.ts owns the sentence.
       throw new ApiError({
         code: err.code,
         status: err.status,
         retryable: err.retryable,
         message: err.message,
+        upstreamReason: err.upstreamReason,
         cause: err,
         hint: "client_id_would_help",
       });
@@ -135,10 +113,12 @@ export async function withFallback(
         code: err.code,
         status: err.status,
         retryable: err.retryable,
-        // Only the parenthetical is new: the code stays the caller's contract, and the agent is
-        // told not to read the silence as "the official API was fine".
+        // The code stays the caller's contract; the hint tells the agent not to read the silence
+        // as "the official API was fine".
         message: `${err.message} (the official MAL API fallback also failed)`,
+        upstreamReason: err.upstreamReason,
         cause: err,
+        hint: "fallback_also_failed",
       });
     }
   }

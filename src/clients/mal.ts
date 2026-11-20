@@ -99,6 +99,11 @@ export class MalClient {
     return this.#auth.isConfigured();
   }
 
+  /** Whether login_mal can start: it needs MAL_CLIENT_ID. */
+  hasClientId(): boolean {
+    return this.#auth.hasClientId();
+  }
+
   /** Begin an interactive OAuth login and return the authorize URL for the user
    *  to open. See MalAuthManager.startLogin for the full contract. */
   startLogin(options: { open?: (url: string) => void } = {}): Promise<{
@@ -260,7 +265,7 @@ function parseUpstream<T>(schema: z.ZodType<T>, data: unknown, context: string):
   const result = schema.safeParse(data);
   if (!result.success) {
     throw new ApiError({
-      code: "unknown",
+      code: "bad_response",
       message:
         `MyAnimeList returned an unexpected response shape for ${context}: ` +
         result.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; "),

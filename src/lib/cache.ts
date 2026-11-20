@@ -1,6 +1,11 @@
 // Tiny in-memory TTL cache for read endpoints. Caching cuts latency and eases
 // pressure on rate-limited upstreams. Expired entries are retained (bounded by
 // max size) so they can be served as a stale fallback when the upstream is down.
+import { isOutage } from "./errors.ts";
+
+// How long past expiry an entry may still stand in during an outage: a day-old anime page beats
+// an error, but the cache must not resurrect arbitrarily old data in a long-running server.
+const MAX_STALE_MS = 24 * 60 * 60 * 1000;
 
 interface Entry<T> {
   value: T;
@@ -29,9 +34,10 @@ export class TtlCache<T> {
     return hit.expires > Date.now() ? hit.value : undefined;
   }
 
-  /** Any cached value regardless of freshness — used for stale fallback. */
+  /** A value expired no longer than MAX_STALE_MS ago, or undefined — the stale fallback. */
   getStale(key: string): T | undefined {
-    return this.#map.get(key)?.value;
+    const hit = this.#map.get(key);
+    return hit && Date.now() - hit.expires <= MAX_STALE_MS ? hit.value : undefined;
   }
 
   set(key: string, value: T): void {
@@ -54,9 +60,9 @@ export class TtlCache<T> {
   }
 
   /**
-   * Like wrap, but if `compute` throws and a previously-cached (possibly stale)
-   * value exists, serve that instead of failing. Lets reads degrade gracefully
-   * when the upstream is temporarily down.
+   * Like wrap, but if `compute` fails with an outage (errors.ts KIND) and a recently expired
+   * value exists, serve that instead of failing. Lets reads degrade gracefully while the
+   * upstream is down; an authoritative answer (a 404, a bad request) is never papered over.
    */
   /** `shouldCache` lets a caller compute a value but decline to store it — used when the value
    *  came from a degraded path (see TenraiClient's official-API fallback) and caching it would
@@ -73,7 +79,7 @@ export class TtlCache<T> {
     try {
       return await this.#dedupe(key, compute, shouldCache);
     } catch (err) {
-      const stale = this.getStale(key);
+      const stale = isOutage(err) ? this.getStale(key) : undefined;
       if (stale !== undefined) return stale;
       throw err;
     }

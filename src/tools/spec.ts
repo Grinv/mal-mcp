@@ -8,7 +8,9 @@
 // server.registerTool() call already gets.
 import type { z } from "zod";
 import type { McpServer, ToolAnnotations } from "@modelcontextprotocol/server";
-import type { ToolResult } from "../lib/result.ts";
+import type { Logger } from "../lib/logger.ts";
+import { jsonResult } from "../lib/result.ts";
+import { guard } from "./guard.ts";
 
 export interface ToolSpec<In extends z.ZodType, Out extends z.ZodType> {
   name: string;
@@ -17,7 +19,9 @@ export interface ToolSpec<In extends z.ZodType, Out extends z.ZodType> {
   inputSchema: In;
   outputSchema: Out;
   annotations: ToolAnnotations;
-  handler: (args: z.infer<In>) => Promise<ToolResult> | ToolResult;
+  /** Returns the structured result; a failure is thrown (ApiError, ToolError) and becomes an
+   *  isError result in registerTools, so no handler builds a result shape itself. */
+  handler: (args: z.infer<In>) => Promise<Record<string, unknown>>;
 }
 
 export function defineTool<In extends z.ZodType, Out extends z.ZodType>(
@@ -29,9 +33,17 @@ export function defineTool<In extends z.ZodType, Out extends z.ZodType>(
 /** Register every tool in `specs` on `server` — the one place that maps a ToolSpec onto the
  *  SDK's positional server.registerTool(name, config, handler) shape, shared by all three
  *  registerReadTools/registerMyListTools/registerLoginTools callers instead of each repeating
- *  its own copy of this loop. */
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- specs is a heterogeneous array of ToolSpec<In, Out> for many different In/Out; a shared existential type isn't expressible here, and the loop body only ever touches fields common to every ToolSpec.
-export function registerTools(server: McpServer, specs: ToolSpec<any, any>[]): void {
+ *  its own copy of this loop. Every handler runs inside guard() here, so no tool can let a
+ *  failure past it. */
+// `specs` is a heterogeneous array of ToolSpec<In, Out> for many different In/Out; a shared
+// existential type isn't expressible here, and the loop body only ever touches fields common to
+// every ToolSpec.
+export function registerTools(
+  server: McpServer,
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- see above.
+  specs: ToolSpec<any, any>[],
+  logger: Logger,
+): void {
   for (const tool of specs) {
     server.registerTool(
       tool.name,
@@ -42,7 +54,7 @@ export function registerTools(server: McpServer, specs: ToolSpec<any, any>[]): v
         outputSchema: tool.outputSchema,
         annotations: tool.annotations,
       },
-      tool.handler,
+      (args: unknown) => guard(async () => jsonResult(await tool.handler(args)), logger),
     );
   }
 }

@@ -19,9 +19,8 @@ import {
   deleteAnimeItemSchema,
   deleteMangaItemSchema,
 } from "../lib/format.schemas.ts";
-import { errorResult, jsonResult, type ToolResult } from "../lib/result.ts";
-import { ApiError } from "../lib/errors.ts";
-import { guard } from "./guard.ts";
+import type { Logger } from "../lib/logger.ts";
+import { ToolError } from "../lib/errors.ts";
 import { defineTool, registerTools } from "./spec.ts";
 
 const NEEDS_TOKEN =
@@ -55,13 +54,15 @@ const malId = z
   );
 const date = z.iso.date().describe("Date as YYYY-MM-DD.");
 
-export function registerMyListTools(server: McpServer, mal: MalClient): void {
+export function registerMyListTools(server: McpServer, mal: MalClient, logger: Logger): void {
   // Run a personal-list operation only when authenticated; otherwise return an
   // actionable error instead of failing. Checked live (not the startup config
   // snapshot) so a token obtained via login_mal this session unlocks the tools
   // immediately.
-  const requireToken = (fn: () => Promise<ToolResult>): Promise<ToolResult> =>
-    mal.isConfigured() ? guard(fn) : Promise.resolve(errorResult(NEEDS_TOKEN));
+  const requireToken = async <T>(fn: () => Promise<T>): Promise<T> => {
+    if (!mal.isConfigured()) throw new ToolError("not_configured", NEEDS_TOKEN);
+    return fn();
+  };
 
   const tools = [
     defineTool({
@@ -74,7 +75,7 @@ export function registerMyListTools(server: McpServer, mal: MalClient): void {
       inputSchema: z.strictObject({}),
       outputSchema: MyUserInfoSchema,
       annotations: { readOnlyHint: true, openWorldHint: true },
-      handler: () => requireToken(async () => jsonResult(await mal.getMyUserInfo())),
+      handler: () => requireToken(() => mal.getMyUserInfo()),
     }),
     defineTool({
       name: "get_my_anime_list",
@@ -96,7 +97,7 @@ export function registerMyListTools(server: McpServer, mal: MalClient): void {
       }),
       outputSchema: myListSchema,
       annotations: { readOnlyHint: true, openWorldHint: true },
-      handler: (args) => requireToken(async () => jsonResult(await mal.getMyAnimeList(args))),
+      handler: (args) => requireToken(() => mal.getMyAnimeList(args)),
     }),
     defineTool({
       name: "get_my_manga_list",
@@ -118,7 +119,7 @@ export function registerMyListTools(server: McpServer, mal: MalClient): void {
       }),
       outputSchema: myListSchema,
       annotations: { readOnlyHint: true, openWorldHint: true },
-      handler: (args) => requireToken(async () => jsonResult(await mal.getMyMangaList(args))),
+      handler: (args) => requireToken(() => mal.getMyMangaList(args)),
     }),
     defineTool({
       name: "update_my_anime_status",
@@ -158,12 +159,12 @@ export function registerMyListTools(server: McpServer, mal: MalClient): void {
       handler: ({ anime_id, ...update }) =>
         requireToken(async () => {
           if (Object.keys(update).length === 0) {
-            throw new ApiError({
-              code: "bad_request",
-              message: "Provide at least one field besides anime_id.",
-            });
+            throw new ToolError(
+              "invalid_arguments",
+              "Provide at least one field besides anime_id.",
+            );
           }
-          return jsonResult(await mal.updateMyAnimeStatus(anime_id, update));
+          return mal.updateMyAnimeStatus(anime_id, update);
         }),
     }),
     defineTool({
@@ -198,12 +199,12 @@ export function registerMyListTools(server: McpServer, mal: MalClient): void {
       handler: ({ manga_id, ...update }) =>
         requireToken(async () => {
           if (Object.keys(update).length === 0) {
-            throw new ApiError({
-              code: "bad_request",
-              message: "Provide at least one field besides manga_id.",
-            });
+            throw new ToolError(
+              "invalid_arguments",
+              "Provide at least one field besides manga_id.",
+            );
           }
-          return jsonResult(await mal.updateMyMangaStatus(manga_id, update));
+          return mal.updateMyMangaStatus(manga_id, update);
         }),
     }),
     defineTool({
@@ -223,8 +224,7 @@ export function registerMyListTools(server: McpServer, mal: MalClient): void {
         idempotentHint: true,
         openWorldHint: true,
       },
-      handler: ({ anime_id }) =>
-        requireToken(async () => jsonResult(await mal.deleteMyAnimeListItem(anime_id))),
+      handler: ({ anime_id }) => requireToken(() => mal.deleteMyAnimeListItem(anime_id)),
     }),
     defineTool({
       name: "delete_my_manga_list_item",
@@ -243,10 +243,9 @@ export function registerMyListTools(server: McpServer, mal: MalClient): void {
         idempotentHint: true,
         openWorldHint: true,
       },
-      handler: ({ manga_id }) =>
-        requireToken(async () => jsonResult(await mal.deleteMyMangaListItem(manga_id))),
+      handler: ({ manga_id }) => requireToken(() => mal.deleteMyMangaListItem(manga_id)),
     }),
   ];
 
-  registerTools(server, tools);
+  registerTools(server, tools, logger);
 }

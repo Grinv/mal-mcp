@@ -345,11 +345,14 @@ pass on the last group unless something specific points there) for:
   official API and potentially mask the real error). Check the classifier
   from both ends: which codes it lets through, **and** which genuine-outage
   codes it silently omits. A found-in-this-repo example of the second kind:
-  `rate_limited` (429) and `unknown` ("Upstream returned invalid JSON", i.e.
-  a 200 carrying a CDN interstitial) are both Tenrai being down, but neither
-  reached the fallback. When a code's exclusion has no comment, no test and
-  no `git log -S` discussion behind it, treat it as an oversight, not a
-  design choice.
+  `rate_limited` (429) and invalid JSON (a 200 carrying a CDN interstitial,
+  now `bad_response`) are both Tenrai being down, but neither reached the
+  fallback. When a code's exclusion has no comment, no test and no
+  `git log -S` discussion behind it, treat it as an oversight, not a design
+  choice. Every such decision (retry, fallback, stale cache) must read
+  errors.ts's `KIND` table rather than keep its own code list: the stale cache
+  once served an old copy on _any_ error, so an entry Tenrai answered 404 for
+  kept "existing" with no age limit.
 - **Fallback that swallows the primary's error.** `fallbackCall()` running
   outside a try/catch means a failure in the _fallback_ becomes the error the
   agent sees, and the real cause is gone. Concretely: Tenrai 503 plus a

@@ -107,7 +107,7 @@ test("getMyUserInfo rejects a malformed response instead of forwarding it as-is"
     () => client.getMyUserInfo(),
     (err: unknown) =>
       err instanceof ApiError &&
-      err.code === "unknown" &&
+      err.code === "bad_response" &&
       /unexpected response shape/i.test(err.message),
   );
 });
@@ -122,7 +122,7 @@ test("updateMyAnimeStatus rejects a response that isn't the expected object shap
     () => client.updateMyAnimeStatus(1, { status: "watching" }),
     (err: unknown) =>
       err instanceof ApiError &&
-      err.code === "unknown" &&
+      err.code === "bad_response" &&
       /unexpected response shape for update_my_anime_status/i.test(err.message),
   );
 });

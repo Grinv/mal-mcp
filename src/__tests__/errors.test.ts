@@ -1,17 +1,39 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { ApiError, classifyStatus, redact } from "../lib/errors.ts";
+import { ApiError, classifyStatus, isOutage, redact, type ApiErrorCode } from "../lib/errors.ts";
 
-test("classifyStatus maps HTTP codes to error codes and retryability", () => {
-  assert.equal(classifyStatus(401).code, "unauthorized");
-  assert.equal(classifyStatus(401).retryable, false);
-  assert.equal(classifyStatus(403).code, "forbidden");
-  assert.equal(classifyStatus(404).code, "not_found");
-  assert.equal(classifyStatus(422).code, "bad_request");
-  assert.equal(classifyStatus(429).code, "rate_limited");
-  assert.equal(classifyStatus(429).retryable, true);
-  assert.equal(classifyStatus(503).code, "server_error");
-  assert.equal(classifyStatus(503).retryable, true);
+test("classifyStatus maps HTTP codes to error codes", () => {
+  assert.equal(classifyStatus(401), "unauthorized");
+  assert.equal(classifyStatus(403), "forbidden");
+  assert.equal(classifyStatus(404), "not_found");
+  assert.equal(classifyStatus(422), "bad_request");
+  assert.equal(classifyStatus(429), "rate_limited");
+  assert.equal(classifyStatus(503), "server_error");
+  assert.equal(classifyStatus(418), "unknown");
+});
+
+// One table decides retry, fallback and stale cache (errors.ts KIND); these pin its meaning.
+test("retryable and outage follow each code's kind", () => {
+  const kind = (code: ApiErrorCode) => {
+    const err = new ApiError({ code, message: code });
+    return { retryable: err.retryable, outage: isOutage(err) };
+  };
+  for (const code of ["rate_limited", "server_error", "network", "timeout"] as const) {
+    assert.deepEqual(kind(code), { retryable: true, outage: true }, code);
+  }
+  assert.deepEqual(kind("bad_response"), { retryable: false, outage: true });
+  for (const code of [
+    "unauthorized",
+    "forbidden",
+    "not_found",
+    "not_modified",
+    "bad_request",
+    "unknown",
+  ] as const) {
+    assert.deepEqual(kind(code), { retryable: false, outage: false }, code);
+  }
+  assert.equal(new ApiError({ code: "network", message: "x", retryable: false }).retryable, false);
+  assert.equal(isOutage(new Error("x")), false);
 });
 
 test("redact removes bearer tokens and credential params", () => {

@@ -8,6 +8,13 @@ import { createLogger, type Logger } from "../lib/logger.ts";
 import { buildServer } from "../server.ts";
 import { loadConfig } from "../config.ts";
 
+/** A logger that keeps every line it is given, for asserting what got logged. */
+export function recordingLogger(): Logger & { lines: string[] } {
+  const lines: string[] = [];
+  const log = (m: string, ...a: unknown[]) => lines.push([m, ...a.map(String)].join(" "));
+  return { lines, debug: log, info: log, warn: log, error: log };
+}
+
 export function silentLogger(): Logger {
   return createLogger("silent");
 }

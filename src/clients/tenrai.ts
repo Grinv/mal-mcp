@@ -77,14 +77,13 @@ interface ItemResponse<T> {
   data: T;
 }
 
-/** A 200 that carries no `data` at all. Modelled as `server_error` rather than left to become a
- *  TypeError deep inside a shaper: only an ApiError with an upstream-failure code reaches
- *  `guard()` as a readable message and lets `withFallback` try the official API. */
+/** A 200 that carries no `data` at all. Modelled as `bad_response` rather than left to become a
+ *  TypeError deep inside a shaper: only an ApiError with an outage code reaches the agent as a
+ *  readable message and lets `withFallback` try the official API. */
 function missingDataError(path: string): ApiError {
   return new ApiError({
-    code: "server_error",
+    code: "bad_response",
     message: `Upstream returned a response with no data for ${path}`,
-    retryable: true,
   });
 }
 
@@ -184,7 +183,7 @@ export class TenraiClient {
     const res = await this.#http.getJson<ListResponse<T>>(path, { query });
     // A 200 whose body has no `data` array (an error envelope, a JSON maintenance page) would
     // otherwise throw a raw TypeError: the agent sees "res.data is not iterable", and
-    // isUpstreamFailure() doesn't recognise it, so the official-API fallback never engages.
+    // isOutage() doesn't recognise it, so the official-API fallback never engages.
     // Classify it as what it is — the upstream misbehaving — so the fallback gets its chance.
     if (!Array.isArray(res.data)) throw missingDataError(path);
     const results: Record<string, unknown>[] = [];

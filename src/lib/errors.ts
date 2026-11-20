@@ -1,6 +1,7 @@
-// Typed errors for upstream API failures. Clients throw `ApiError`; tool
-// handlers convert it into an MCP tool result (see lib/result.ts) so the
-// agent gets an actionable, non-protocol error.
+// Typed errors. Clients throw `ApiError` for upstream failures; tool handlers throw
+// `ToolError` for failures this server detects itself. lib/result.ts's toProblem() turns
+// either into an MCP tool result. Both carry facts only: all tool-facing prose lives in
+// result.ts, and `message` is for logs (it may hold a raw response body).
 
 export type ApiErrorCode =
   | "unauthorized" // 401 — token missing/expired/invalid
@@ -12,16 +13,52 @@ export type ApiErrorCode =
   | "network" // connection failed
   | "timeout" // request aborted by our timeout
   | "bad_request" // 400/405/422 — malformed or unsupported request
-  | "unknown";
+  | "bad_response" // a success status with a body we can't use (invalid JSON, no data, wrong shape)
+  | "unknown"; // any other upstream status
 
-// A fact a client can attach to an ApiError for result.ts to act on, without the client
-// authoring any user-facing prose itself — messageFor() owns the actual sentence for each hint.
-export type ApiErrorHint = "client_id_would_help";
+/**
+ * Two properties of each kind of failure, decided only here (a Record, so the compiler rejects
+ * a code without an entry). Retry, the official-API fallback and the stale cache all read this
+ * table, so they can't disagree about what a failure means:
+ * - `transient`: retrying soon can help, so HttpClient retries it and the problem says so.
+ * - `outage`: the upstream couldn't answer, as opposed to answering authoritatively (a 404, a
+ *   rejected token, a bad request), which a different backend or an old cached copy would only
+ *   contradict. Only an outage may fall back to the official API or serve stale data.
+ */
+const KIND: Record<ApiErrorCode, { transient: boolean; outage: boolean }> = {
+  unauthorized: { transient: false, outage: false },
+  forbidden: { transient: false, outage: false },
+  not_found: { transient: false, outage: false },
+  not_modified: { transient: false, outage: false },
+  // Tenrai's quota is keyed to our IP, the official API's to the Client ID, so a 429 says
+  // nothing about the fallback. HttpClient has already used up its Retry-After backoff here.
+  rate_limited: { transient: true, outage: true },
+  server_error: { transient: true, outage: true },
+  network: { transient: true, outage: true },
+  timeout: { transient: true, outage: true },
+  bad_request: { transient: false, outage: false },
+  // A CDN or maintenance page behind a 200 won't change on an immediate retry, but the API
+  // itself wasn't reached: an outage wearing a success status.
+  bad_response: { transient: false, outage: true },
+  // An unclassified status: unknown, so it isn't papered over.
+  unknown: { transient: false, outage: false },
+};
+
+// A fact a client attaches to an ApiError for result.ts to explain; the client never authors
+// the sentence itself.
+export type ApiErrorHint =
+  | "client_id_would_help" // Tenrai failed and no MAL_CLIENT_ID enables the fallback
+  | "fallback_also_failed" // Tenrai failed and so did the official-API fallback
+  | "refresh_token_rejected" // MAL refused the stored refresh token
+  | "no_login_in_progress"; // submit_mal_redirect with no login_mal pending
 
 export interface ApiErrorOptions {
   code: ApiErrorCode;
   message: string;
+  /** The upstream's own stated reason (e.g. Tenrai's JSON `message`), unredacted. */
+  upstreamReason?: string;
   status?: number;
+  /** Override KIND[code].transient for one occurrence. */
   retryable?: boolean;
   cause?: unknown;
   hint?: ApiErrorHint;
@@ -32,28 +69,45 @@ export class ApiError extends Error {
   readonly status: number | undefined;
   readonly retryable: boolean;
   readonly hint: ApiErrorHint | undefined;
+  readonly upstreamReason: string | undefined;
 
   constructor(opts: ApiErrorOptions) {
     super(opts.message, opts.cause === undefined ? undefined : { cause: opts.cause });
     this.name = "ApiError";
     this.code = opts.code;
     this.status = opts.status;
-    this.retryable = opts.retryable ?? false;
+    this.retryable = opts.retryable ?? KIND[opts.code].transient;
     this.hint = opts.hint;
+    this.upstreamReason = opts.upstreamReason;
   }
 }
 
-/** Map an HTTP status code to an ApiErrorCode and whether a retry may help. */
-export function classifyStatus(status: number): { code: ApiErrorCode; retryable: boolean } {
-  if (status === 304) return { code: "not_modified", retryable: false };
-  if (status === 401) return { code: "unauthorized", retryable: false };
-  if (status === 403) return { code: "forbidden", retryable: false };
-  if (status === 404) return { code: "not_found", retryable: false };
-  if (status === 429) return { code: "rate_limited", retryable: true };
-  if (status === 400 || status === 405 || status === 422)
-    return { code: "bad_request", retryable: false };
-  if (status >= 500) return { code: "server_error", retryable: true };
-  return { code: "unknown", retryable: false };
+/** Whether `err` means the upstream couldn't answer (see KIND). */
+export function isOutage(err: unknown): err is ApiError {
+  return err instanceof ApiError && KIND[err.code].outage;
+}
+
+/** A failure this server detects itself while a tool runs, with the sentence the agent reads. */
+export class ToolError extends Error {
+  readonly code: "not_configured" | "invalid_arguments";
+
+  constructor(code: "not_configured" | "invalid_arguments", detail: string) {
+    super(detail);
+    this.name = "ToolError";
+    this.code = code;
+  }
+}
+
+/** Map an HTTP status code to an ApiErrorCode. */
+export function classifyStatus(status: number): ApiErrorCode {
+  if (status === 304) return "not_modified";
+  if (status === 401) return "unauthorized";
+  if (status === 403) return "forbidden";
+  if (status === 404) return "not_found";
+  if (status === 429) return "rate_limited";
+  if (status === 400 || status === 405 || status === 422) return "bad_request";
+  if (status >= 500) return "server_error";
+  return "unknown";
 }
 
 // Credential-shaped tokens redact() masks, in both key=value and JSON shapes:

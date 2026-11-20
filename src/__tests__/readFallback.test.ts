@@ -183,7 +183,7 @@ test("withFallback falls back when Tenrai answers 200 with unparseable JSON", as
     fakeFallback(),
     "anime search",
     async () => {
-      throw new ApiError({ code: "unknown", message: "Upstream returned invalid JSON" });
+      throw new ApiError({ code: "bad_response", message: "Upstream returned invalid JSON" });
     },
     async () => ({ results: ["official"] }),
   );

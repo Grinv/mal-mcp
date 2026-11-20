@@ -340,7 +340,7 @@ test("a 200 with no data on a by-id lookup reports the upstream, not a shaper cr
     () => tenrai().getAnimeCharacters(1),
     (err: unknown) => {
       assert.ok(err instanceof ApiError);
-      assert.equal(err.code, "server_error");
+      assert.equal(err.code, "bad_response");
       assert.match(err.message, /no data for anime\/1\/characters/);
       return true;
     },
@@ -363,7 +363,7 @@ test("an array endpoint (reviews) answering 200 with no data throws an ApiError,
     () => tenrai().getAnimeReviews(1, 5),
     (err: unknown) => {
       assert.ok(err instanceof ApiError);
-      assert.equal(err.code, "server_error");
+      assert.equal(err.code, "bad_response");
       assert.match(err.message, /no data for anime\/1\/reviews/);
       return true;
     },
@@ -389,8 +389,8 @@ test("a too-short search q skips the fallback without a client_id_would_help hin
 });
 
 test("every endpoint that shapes `data` reports a data-less 200 as an upstream error", async (t) => {
-  // A maintenance or error envelope served with a 200. Each method must raise the retryable
-  // server_error (which also lets the official fallback run where one exists), never a TypeError.
+  // A maintenance or error envelope served with a 200. Each method must raise bad_response (an
+  // outage, which also lets the official fallback run where one exists), never a TypeError.
   installFetch(
     t,
     mockFetch(() => jsonResponse({ message: "maintenance" })),
@@ -414,7 +414,7 @@ test("every endpoint that shapes `data` reports a data-less 200 as an upstream e
   for (const [name, call] of calls) {
     await assert.rejects(
       call,
-      (err: unknown) => err instanceof ApiError && err.code === "server_error",
+      (err: unknown) => err instanceof ApiError && err.code === "bad_response",
       name,
     );
   }

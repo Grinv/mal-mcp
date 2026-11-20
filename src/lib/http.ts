@@ -81,13 +81,17 @@ export class HttpClient {
     const abortError = (err: unknown): ApiError => {
       if (options.signal?.aborted) {
         // Caller cancelled — propagate as a non-retryable abort.
-        return new ApiError({ code: "network", message: "Request aborted by caller", cause: err });
+        return new ApiError({
+          code: "network",
+          message: "Request aborted by caller",
+          retryable: false,
+          cause: err,
+        });
       }
       if (controller.signal.aborted) {
         return new ApiError({
           code: "timeout",
           message: `Request timed out after ${timeoutMs}ms`,
-          retryable: true,
           cause: err,
         });
       }
@@ -130,7 +134,7 @@ export class HttpClient {
         parsed = JSON.parse(text);
       } catch (err) {
         throw new ApiError({
-          code: "unknown",
+          code: "bad_response",
           message: "Upstream returned invalid JSON",
           cause: err,
         });
@@ -159,22 +163,23 @@ interface UpstreamErrorBody {
 }
 
 async function toHttpError(res: Response): Promise<ApiError> {
-  const { code, retryable } = classifyStatus(res.status);
+  const code = classifyStatus(res.status);
   let raw = "";
   try {
     raw = await res.text();
   } catch {
     /* ignore body read errors */
   }
-  // Prefer the structured `message`; fall back to the raw body for non-JSON.
-  const parsed = parseErrorBody(raw);
-  const detail = parsed?.message ?? raw.slice(0, 500);
+  // Prefer the structured `message`; fall back to the raw body for non-JSON (logs only).
+  const reason = parseErrorBody(raw)?.message || undefined;
+  const logged = reason ?? raw.slice(0, 500);
   const retryAfter = parseRetryAfter(res.headers.get("retry-after"));
   return new ApiError({
     code,
     status: res.status,
-    retryable,
-    message: `HTTP ${res.status} ${res.statusText}${detail ? `: ${detail}` : ""}`,
+    message: `HTTP ${res.status} ${res.statusText}${logged ? `: ${logged}` : ""}`,
+    // Only a structured reason reaches the agent; a raw body may be an HTML error page.
+    ...(reason ? { upstreamReason: reason } : {}),
     ...(retryAfter === undefined ? {} : { cause: { retryAfterMs: retryAfter } }),
   });
 }
@@ -198,7 +203,6 @@ function toNetworkError(err: unknown): ApiError {
   return new ApiError({
     code: "network",
     message: err instanceof Error ? `Network error: ${err.message}` : "Network error",
-    retryable: true,
     cause: err,
   });
 }
