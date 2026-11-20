@@ -79,20 +79,24 @@ test("ApiError carries an optional hint that defaults to undefined", () => {
   assert.equal(hinted.hint, "client_id_would_help");
 });
 
-// A shaper's schema rejecting upstream data (Tenrai changed a field's type) is the upstream
-// answering unusably — bad_response, an outage the fallback and a cached copy may cover. A plain
-// .parse() on data this server builds itself stays a ZodError, so its bug reports as internal.
-test("parseUpstream turns a schema mismatch into bad_response, naming the field", () => {
+// A shaper's schema rejecting an upstream value (Tenrai changed a field's type) is the upstream
+// answering unusably — bad_response, an outage the fallback and a cached copy may cover. A key
+// the strict schema doesn't know can only come from the shaper itself: our drift, so it stays a
+// ZodError and reports as internal instead of hiding behind the fallback.
+test("parseUpstream: a rejected value is bad_response; an unknown key stays our bug", () => {
   const schema = z.strictObject({ score: z.number() });
-  assert.deepEqual(parseUpstream(schema, { score: 8.75 }), { score: 8.75 });
+  assert.deepEqual(parseUpstream(schema, { score: 8.75 }, "Tenrai"), { score: 8.75 });
   assert.throws(
-    () => parseUpstream(schema, { score: "8.75" }, "get_anime"),
+    () => parseUpstream(schema, { score: "8.75" }, "Tenrai"),
     (err: unknown) =>
       err instanceof ApiError &&
       err.code === "bad_response" &&
       isOutage(err) &&
-      /for get_anime: score:/.test(err.message),
+      /from Tenrai: score:/.test(err.message),
   );
-  assert.equal(isOutage(new z.ZodError([])), false);
+  assert.throws(
+    () => parseUpstream(schema, { score: 8.75, emitted_by_shaper: 1 }, "Tenrai"),
+    (err: unknown) => err instanceof z.ZodError && !isOutage(err),
+  );
   assert.equal(isOutage(new Error("bug")), false);
 });

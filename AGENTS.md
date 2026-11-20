@@ -33,7 +33,8 @@ src/
                   # (myListSchema, deleteAnimeItemSchema, deleteMangaItemSchema — shaped/
                   # client-synthesized output, not raw upstream passthrough, so they live
                   # here rather than in mal.ts); each tool's outputSchema, AND (schema-first)
-                  # the paired shaper itself calls schema.parse() on its own result before
+                  # the paired shaper itself checks its own result against it (errors.ts
+                  # parseUpstream(): a bad upstream value is bad_response) before
                   # returning
   clients/        # tenrai.ts (reads) + tenraiEnums.ts (every enum-shaped query param Tenrai
                   # accepts, as `as const` arrays — the single source of truth read.ts's

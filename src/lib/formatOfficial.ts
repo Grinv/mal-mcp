@@ -27,6 +27,11 @@ import {
   statisticsSchema,
 } from "./format.schemas.ts";
 
+/** This file's shapers all build from the official MAL API data (see errors.ts parseUpstream). */
+function shaped<T>(schema: z.ZodType<T>, data: unknown): T {
+  return parseUpstream(schema, data, "the official MAL API");
+}
+
 const OFFICIAL_ANIME_STATUS: Record<string, string> = {
   currently_airing: "Currently Airing",
   finished_airing: "Finished Airing",
@@ -307,7 +312,7 @@ export function summarizeOfficialAnimeDetailed(
   n: OfficialAnimeNode,
 ): z.infer<typeof animeDetailSchema> {
   const base = summarizeOfficialAnime(n);
-  return parseUpstream(
+  return shaped(
     animeDetailSchema,
     clean({
       ...base,
@@ -372,7 +377,7 @@ export function summarizeOfficialRecommendations(
   kind: "anime" | "manga",
   edges: OfficialRecommendationEdge[],
 ): z.infer<typeof recommendationsSchema> {
-  return parseUpstream(recommendationsSchema, {
+  return shaped(recommendationsSchema, {
     recommendations: mapLenient(edges, recommendationEntrySchema, (e) => ({
       mal_id: e.node?.id,
       title: e.node?.title,
@@ -408,7 +413,7 @@ export function summarizeOfficialAnimeStatistics(
 ): z.infer<typeof statisticsSchema> {
   const toNumber = (v: string | undefined): number | undefined =>
     v === undefined ? undefined : Number(v);
-  return parseUpstream(
+  return shaped(
     statisticsSchema,
     clean({
       watching: toNumber(s?.status?.watching),
@@ -475,7 +480,7 @@ export function summarizeOfficialMangaDetailed(
   n: OfficialMangaNode,
 ): z.infer<typeof mangaDetailSchema> {
   const base = summarizeOfficialManga(n);
-  return parseUpstream(
+  return shaped(
     mangaDetailSchema,
     clean({
       ...base,

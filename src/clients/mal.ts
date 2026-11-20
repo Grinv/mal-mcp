@@ -132,7 +132,7 @@ export class MalClient {
         headers: bearer(token),
       }),
     );
-    return parseUpstream(MyUserInfoSchema, data, "get_my_user_info");
+    return parseUpstream(MyUserInfoSchema, data, "MyAnimeList (get_my_user_info)");
   }
 
   getMyAnimeList(p: AnimeListParams): Promise<z.infer<typeof myListSchema>> {
@@ -163,7 +163,7 @@ export class MalClient {
         headers: bearer(token),
       }),
     );
-    const res = parseUpstream(MalListResponseSchema, data, `get_my_${resource}_list`);
+    const res = parseUpstream(MalListResponseSchema, data, `MyAnimeList (get_my_${resource}_list)`);
     return trimList(res);
   }
 
@@ -193,7 +193,11 @@ export class MalClient {
         headers: { ...bearer(token), "Content-Type": "application/x-www-form-urlencoded" },
       }),
     );
-    return parseUpstream(ListStatusUpdateResponseSchema, data, `update_my_${resource}_status`);
+    return parseUpstream(
+      ListStatusUpdateResponseSchema,
+      data,
+      `MyAnimeList (update_my_${resource}_status)`,
+    );
   }
 
   async deleteMyAnimeListItem(animeId: number): Promise<z.infer<typeof deleteAnimeItemSchema>> {
@@ -263,14 +267,18 @@ export const ListStatusUpdateResponseSchema = z.looseObject({
 // MAL title — a real, if rare, MAL data quirk) is dropped rather than failing the whole page —
 // see format.ts's `mapLenient`.
 function trimList(res: z.infer<typeof MalListResponseSchema>): z.infer<typeof myListSchema> {
-  return myListSchema.parse({
-    items: mapLenient(res.data ?? [], myListItemSchema, (entry) => ({
-      mal_id: entry.node?.id,
-      title: entry.node?.title,
-      list_status: entry.list_status,
-    })),
-    has_next_page: Boolean(res.paging?.next),
-  });
+  return parseUpstream(
+    myListSchema,
+    {
+      items: mapLenient(res.data ?? [], myListItemSchema, (entry) => ({
+        mal_id: entry.node?.id,
+        title: entry.node?.title,
+        list_status: entry.list_status,
+      })),
+      has_next_page: Boolean(res.paging?.next),
+    },
+    "MyAnimeList (list page)",
+  );
 }
 
 function bearer(token: string): Record<string, string> {

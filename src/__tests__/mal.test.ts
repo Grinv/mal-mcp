@@ -124,7 +124,7 @@ test("updateMyAnimeStatus rejects a response that isn't the expected object shap
     (err: unknown) =>
       err instanceof ApiError &&
       err.code === "bad_response" &&
-      /unexpected response shape for update_my_anime_status/i.test(err.message),
+      /unexpected response shape from MyAnimeList \(update_my_anime_status\)/i.test(err.message),
   );
 });
 

@@ -5,7 +5,7 @@
 // itself a beta service (per its own docs) that can have its own outages independent of MAL's —
 // this fallback tier is defense-in-depth against that, not against any one upstream's specific
 // failure mode.
-import { ApiError, isOutage } from "../lib/errors.ts";
+import { ApiError, isCancelled, isOutage } from "../lib/errors.ts";
 import type { Logger } from "../lib/logger.ts";
 import { note } from "../lib/notes.ts";
 
@@ -80,27 +80,26 @@ export async function withFallback(
     return await primary();
   } catch (err) {
     if (!isOutage(err)) throw err;
-    const upstream = err;
     if (!fallback?.hasClientId()) {
       // No fallback available for this outage — attach the fact; result.ts owns the sentence.
       throw new ApiError({
-        code: upstream.code,
-        status: upstream.status,
-        retryable: upstream.retryable,
-        message: upstream.message,
-        upstreamReason: upstream.upstreamReason,
-        cause: upstream,
+        code: err.code,
+        status: err.status,
+        retryable: err.retryable,
+        message: err.message,
+        upstreamReason: err.upstreamReason,
+        cause: err,
         hint: "client_id_would_help",
       });
     }
-    logger.warn(`Tenrai ${label} failed (${upstream.code}); falling back to the official MAL API`);
+    logger.warn(`Tenrai ${label} failed (${err.code}); falling back to the official MAL API`);
     try {
       const result = await fallbackCall();
       note({ fallback: true });
       return result;
     } catch (fallbackErr) {
       // The caller cancelled while the fallback ran: that is the outcome, not a second outage.
-      if (fallbackErr instanceof ApiError && fallbackErr.code === "cancelled") throw fallbackErr;
+      if (isCancelled(fallbackErr)) throw fallbackErr;
       // The fallback's own error must never be the one the agent sees: it describes a backend the
       // caller never asked for, and its code misdirects. A 401 from a revoked Client ID reads as
       // "run login_mal" on a read tool that needs no token; a 404 reads as "no such entry" for an
@@ -109,18 +108,18 @@ export async function withFallback(
       const detail = fallbackErr instanceof ApiError ? fallbackErr.code : "non-ApiError";
       logger.warn(
         `Official MAL API fallback for ${label} also failed (${detail}); ` +
-          `rethrowing the original Tenrai ${upstream.code}`,
+          `rethrowing the original Tenrai ${err.code}`,
         fallbackErr,
       );
       throw new ApiError({
-        code: upstream.code,
-        status: upstream.status,
-        retryable: upstream.retryable,
+        code: err.code,
+        status: err.status,
+        retryable: err.retryable,
         // The code stays the caller's contract; the hint tells the agent not to read the silence
         // as "the official API was fine".
-        message: `${upstream.message} (the official MAL API fallback also failed)`,
-        upstreamReason: upstream.upstreamReason,
-        cause: upstream,
+        message: `${err.message} (the official MAL API fallback also failed)`,
+        upstreamReason: err.upstreamReason,
+        cause: err,
         hint: "fallback_also_failed",
       });
     }

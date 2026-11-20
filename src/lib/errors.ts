@@ -88,24 +88,33 @@ export class ApiError extends Error {
 }
 
 /**
- * Validate data built from an upstream response against `schema`; a mismatch (e.g. Tenrai changed
- * a field's type) is the upstream answering with something unusable — bad_response, an outage
- * that the fallback or a cached copy can cover — not a bug in this server. Use it only where the
- * data comes from upstream (the format*.ts shapers, MalClient's responses); a schema check on data
- * this server builds itself stays a plain .parse(), whose failure is an internal error.
+ * Validate data a shaper built from an upstream response against `schema`. A value the schema
+ * rejects (e.g. Tenrai changed a field's type) is the upstream answering with something unusable
+ * — bad_response, an outage that the fallback or a cached copy can cover. A key the strict schema
+ * doesn't know is different: the shaper chooses every key it emits, so that is a shaper/schema
+ * drift in this server, rethrown as the ZodError it is (reported as internal). Use this only on
+ * upstream-derived data (the format*.ts shapers, MalClient's responses); a check on data this
+ * server builds itself stays a plain .parse(). `source` names the upstream for the log.
  */
-export function parseUpstream<T>(schema: z.ZodType<T>, data: unknown, context?: string): T {
+export function parseUpstream<T>(schema: z.ZodType<T>, data: unknown, source: string): T {
   const result = schema.safeParse(data);
   if (!result.success) {
+    if (result.error.issues.some((i) => i.code === "unrecognized_keys")) throw result.error;
     throw new ApiError({
       code: "bad_response",
       message:
-        `Unexpected response shape${context ? ` for ${context}` : ""}: ` +
+        `Unexpected response shape from ${source}: ` +
         result.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; "),
       cause: result.error,
     });
   }
   return result.data;
+}
+
+/** Whether `err` is the caller cancelling the call (lib/cancel.ts): the outcome, never a failure
+ *  to cover with the fallback or a cached copy. */
+export function isCancelled(err: unknown): err is ApiError {
+  return err instanceof ApiError && err.code === "cancelled";
 }
 
 /** Whether `err` means the upstream couldn't answer (see KIND). */

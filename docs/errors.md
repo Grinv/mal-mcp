@@ -66,7 +66,8 @@ so on every hit, not just the first.
 
 ## unauthorized
 
-MyAnimeList rejected the access token: missing, expired or revoked. When the
+MyAnimeList rejected the authorization: the access token is missing, expired or
+revoked. When the
 stored refresh token itself was refused, `detail` says so: only `login_mal`
 helps then. Otherwise run `login_mal`, or set `MAL_CLIENT_ID` +
 `MAL_REFRESH_TOKEN`. See [auth.md](auth.md).

@@ -5,11 +5,11 @@
 //
 // Schema-first: each shaper below builds its result then runs it through the
 // matching Zod schema of the same name (+ `Schema`) from ./format.schemas.ts
-// via `.parse()` — the same schema used as the tool's `outputSchema` (MCP
-// structured content, SEP-2106). A shaper that starts returning a field its
-// schema doesn't know about (or drops one it promised) throws immediately,
-// right here, instead of only surfacing as silent drift between two
-// independently-maintained files.
+// via `shaped()` (errors.ts parseUpstream) — the same schema used as the tool's
+// `outputSchema` (MCP structured content, SEP-2106). A shaper that starts
+// returning a field its schema doesn't know about throws a ZodError right here
+// (reported as internal: our drift); a value the schema rejects is Tenrai's
+// (bad_response, so the fallback or a cached copy can cover it).
 import { parseUpstream } from "./errors.ts";
 import type { z } from "zod";
 import { note } from "./notes.ts";
@@ -52,6 +52,11 @@ import {
   stackDetailSchema,
   stacksSchema,
 } from "./format.schemas.ts";
+
+/** This file's shapers all build from Tenrai data (see errors.ts parseUpstream). */
+function shaped<T>(schema: z.ZodType<T>, data: unknown): T {
+  return parseUpstream(schema, data, "Tenrai");
+}
 
 interface NamedRef {
   mal_id?: number;
@@ -262,7 +267,7 @@ export interface AnimeSummaryFields {
 }
 
 export function projectAnimeSummary(f: AnimeSummaryFields): z.infer<typeof animeSummarySchema> {
-  return parseUpstream(animeSummarySchema, clean(f));
+  return shaped(animeSummarySchema, clean(f));
 }
 
 export interface MangaSummaryFields {
@@ -288,7 +293,7 @@ export interface MangaSummaryFields {
 }
 
 export function projectMangaSummary(f: MangaSummaryFields): z.infer<typeof mangaSummarySchema> {
-  return parseUpstream(mangaSummarySchema, clean(f));
+  return shaped(mangaSummarySchema, clean(f));
 }
 
 // Compile-time guard, not a runtime check: AnimeSummaryFields/MangaSummaryFields above and
@@ -346,7 +351,7 @@ export function summarizeAnime(
   };
   const base = projectAnimeSummary(fields);
   if (!detailed) return base;
-  return parseUpstream(
+  return shaped(
     animeDetailSchema,
     clean({
       ...base,
@@ -405,7 +410,7 @@ export function summarizeManga(
   };
   const base = projectMangaSummary(fields);
   if (!detailed) return base;
-  return parseUpstream(
+  return shaped(
     mangaDetailSchema,
     clean({
       ...base,
@@ -428,7 +433,7 @@ export function summarizeManga(
 }
 
 export function pageInfo(p: RawPagination | undefined): z.infer<typeof pageSchema> {
-  return parseUpstream(
+  return shaped(
     pageSchema,
     clean({
       current_page: p?.current_page,
@@ -458,7 +463,7 @@ export function summarizeCharacters(
   data: RawCharacter[],
   withVoiceActors: boolean,
 ): z.infer<typeof charactersSchema> {
-  return parseUpstream(charactersSchema, {
+  return shaped(charactersSchema, {
     characters: mapLenient(data, characterEntrySchema, (c) => {
       const base = {
         mal_id: c.character?.mal_id,
@@ -489,7 +494,7 @@ export interface RawRecommendation {
 export function summarizeRecommendations(
   data: RawRecommendation[],
 ): z.infer<typeof recommendationsSchema> {
-  return parseUpstream(recommendationsSchema, {
+  return shaped(recommendationsSchema, {
     recommendations: mapLenient(data, recommendationEntrySchema, (r) => ({
       mal_id: r.entry?.mal_id,
       title: r.entry?.title,
@@ -518,7 +523,7 @@ export function summarizeRecentRecommendations(
   data: RawRecentRecommendation[],
   pagination: RawPagination | undefined,
 ): z.infer<typeof recentRecommendationsSchema> {
-  return parseUpstream(recentRecommendationsSchema, {
+  return shaped(recentRecommendationsSchema, {
     results: mapLenient(data, recentRecommendationEntrySchema, (r) => ({
       entries: (r.entry ?? []).map((e) => ({
         mal_id: e.mal_id,
@@ -556,7 +561,7 @@ export function summarizeReviews(
   data: RawReview[],
   pagination?: RawPagination,
 ): z.infer<typeof reviewsSchema> {
-  return parseUpstream(reviewsSchema, {
+  return shaped(reviewsSchema, {
     page: pageInfo(pagination),
     reviews: mapLenient(data, reviewEntrySchema, (r) => ({
       user: r.user?.username,
@@ -597,7 +602,7 @@ export function summarizeEpisodes(
   data: RawEpisode[],
   pagination: RawPagination | undefined,
 ): z.infer<typeof episodesSchema> {
-  return parseUpstream(episodesSchema, {
+  return shaped(episodesSchema, {
     episodes: mapLenient(data, episodeEntrySchema, (e) => ({
       mal_id: e.mal_id,
       title: e.title,
@@ -628,7 +633,7 @@ export interface RawGenre {
 // characterEntrySchema's comment in format.schemas.ts) is dropped rather than failing the whole
 // call — see `mapLenient`.
 export function summarizeGenres(data: RawGenre[]): z.infer<typeof genresSchema> {
-  return parseUpstream(genresSchema, {
+  return shaped(genresSchema, {
     genres: mapLenient(data, genreEntrySchema, (g) => ({
       mal_id: g.mal_id,
       name: g.name,
@@ -677,11 +682,11 @@ export function summarizeCharacter(
     url: c.url,
     image_url: imageUrl(c.images),
   });
-  if (!detailed) return parseUpstream(characterEntitySchema, base);
+  if (!detailed) return shaped(characterEntitySchema, base);
   // A credit/voice-actor entry with no resolvable mal_id (a malformed/edge-case upstream record,
   // e.g. an unlinked person record) is dropped rather than failing the whole character lookup —
   // see `mapLenient`.
-  return parseUpstream(
+  return shaped(
     characterEntitySchema,
     clean({
       ...base,
@@ -740,7 +745,7 @@ export function summarizePerson(
     url: p.url,
     image_url: imageUrl(p.images),
   });
-  if (!detailed) return parseUpstream(personEntitySchema, base);
+  if (!detailed) return shaped(personEntitySchema, base);
   // A credit entry with no resolvable mal_id (a malformed/edge-case upstream record) is dropped
   // rather than failing the whole person lookup — see `mapLenient`. voice_roles has no mal_id
   // field at all (format.schemas.ts's voiceRoleEntrySchema), so it needs no such handling.
@@ -753,7 +758,7 @@ export function summarizePerson(
   const mangaCredits = mapLenient(rawManga.slice(0, cap), creditEntrySchema, (m) =>
     clean({ position: m.position, mal_id: m.manga?.mal_id, title: m.manga?.title }),
   );
-  return parseUpstream(
+  return shaped(
     personEntitySchema,
     clean({
       ...base,
@@ -778,7 +783,7 @@ export interface RawStaff {
 /** A staff entry with no resolvable mal_id (a malformed/edge-case upstream record) is dropped
  *  rather than failing the whole list — see `mapLenient`. */
 export function summarizeStaff(data: RawStaff[]): z.infer<typeof staffSchema> {
-  return parseUpstream(staffSchema, {
+  return shaped(staffSchema, {
     staff: mapLenient(data, staffEntrySchema, (s) =>
       clean({
         mal_id: s.person?.mal_id,
@@ -805,7 +810,7 @@ export interface RawStatistics {
   scores?: { score?: number; votes?: number; percentage?: number }[];
 }
 export function summarizeStatistics(s: RawStatistics): z.infer<typeof statisticsSchema> {
-  return parseUpstream(
+  return shaped(
     statisticsSchema,
     clean({
       watching: s.watching,
@@ -848,7 +853,7 @@ export function summarizeProducer(
   detailed = false,
 ): z.infer<typeof producerSchema> | z.infer<typeof producerDetailSchema> {
   const name = (p.titles ?? []).find((t) => t.type === "Default")?.title ?? p.titles?.[0]?.title;
-  const base = parseUpstream(
+  const base = shaped(
     producerSchema,
     clean({
       mal_id: p.mal_id,
@@ -861,7 +866,7 @@ export function summarizeProducer(
     }),
   );
   if (!detailed) return base;
-  return parseUpstream(
+  return shaped(
     producerDetailSchema,
     clean({
       ...base,
@@ -879,7 +884,7 @@ export interface RawMagazine {
   count?: number;
 }
 export function summarizeMagazine(m: RawMagazine): z.infer<typeof magazineSchema> {
-  return parseUpstream(
+  return shaped(
     magazineSchema,
     clean({
       mal_id: m.mal_id,
@@ -927,7 +932,7 @@ function clipImageUrl(clip: RawVideoClip | undefined): string | undefined {
 // A malformed clip/preview entry (e.g. a type violation on views/likes) is dropped rather than
 // failing the whole call — see `mapLenient`.
 export function summarizeAnimeVideos(v: RawAnimeVideos): z.infer<typeof animeVideosSchema> {
-  return parseUpstream(animeVideosSchema, {
+  return shaped(animeVideosSchema, {
     promo: mapLenient(v.promo ?? [], videoClipEntrySchema, (p) =>
       clean({
         title: p.title,
@@ -972,7 +977,7 @@ export interface RawSeasonEntry {
 /** A season entry with no resolvable year (a malformed/edge-case upstream record) is dropped
  *  rather than failing the whole list — see `mapLenient`. */
 export function summarizeSeasonsList(data: RawSeasonEntry[]): z.infer<typeof seasonsListSchema> {
-  return parseUpstream(seasonsListSchema, {
+  return shaped(seasonsListSchema, {
     seasons: mapLenient(data, seasonEntrySchema, (s) => ({
       year: s.year,
       seasons: s.seasons ?? [],
@@ -990,7 +995,7 @@ export interface RawNewsItem {
   excerpt?: string;
 }
 export function summarizeNewsItem(n: RawNewsItem): z.infer<typeof newsItemSchema> {
-  return parseUpstream(
+  return shaped(
     newsItemSchema,
     clean({
       mal_id: n.mal_id,
@@ -1061,7 +1066,7 @@ export function summarizeStacks(
   data: RawStack[],
   pagination: RawPagination | undefined,
 ): z.infer<typeof stacksSchema> {
-  return parseUpstream(stacksSchema, {
+  return shaped(stacksSchema, {
     results: mapLenient(data, stackSummarySchema, stackBase),
     page: pageInfo(pagination),
   });
@@ -1069,7 +1074,7 @@ export function summarizeStacks(
 
 /** One interest stack with its entries in the curator's own order. */
 export function summarizeStack(s: RawStack): z.infer<typeof stackDetailSchema> {
-  return parseUpstream(
+  return shaped(
     stackDetailSchema,
     clean({
       ...stackBase(s),

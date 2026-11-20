@@ -16,6 +16,7 @@ export function cancelledError(): ApiError {
  *  reject on abort race it with raceAbort); the timer is cleared on abort, not left running. */
 export function delay(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
     const timer = setTimeout(done, ms);
     signal?.addEventListener("abort", done, { once: true });
     function done(): void {

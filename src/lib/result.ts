@@ -151,9 +151,6 @@ const HINT_TEXT: Record<ApiErrorHint, string> = {
     "automatically: run login_mal.",
   no_login_in_progress: "No login is in progress: run login_mal first.",
 };
-// Hints that make their code's general advice wrong for this occurrence: a rejected refresh token
-// is exactly the automatic-refresh setup that advice suggests.
-const HINT_REPLACES_ADVICE = new Set<ApiErrorHint>(["refresh_token_rejected"]);
 
 /**
  * The one place a failure becomes tool-facing text. An ApiError is described
@@ -165,28 +162,28 @@ const HINT_REPLACES_ADVICE = new Set<ApiErrorHint>(["refresh_token_rejected"]);
 export function toProblem(err: unknown, logger: Logger): Problem {
   if (err instanceof ToolError) return ownProblem(err.code, err.message);
   if (err instanceof ApiError) {
-    const api = err;
-    const { title, advice } = PROBLEMS[api.code];
+    const { title, advice } = PROBLEMS[err.code];
     // Nothing else carries these failures' diagnostics (e.g. which field of a MAL response
     // failed its schema) now that `message` stays out of the text.
-    if (api.code === "unknown" || api.code === "bad_response") {
-      logger.warn(`${api.code} from upstream: ${api.message}`);
+    if (err.code === "unknown" || err.code === "bad_response") {
+      logger.warn(`${err.code} from upstream: ${err.message}`);
     }
-    const status = api.status ? ` (${api.status})` : "";
+    const status = err.status ? ` (${err.status})` : "";
     return {
-      type: TYPE_BASE + api.code,
+      type: TYPE_BASE + err.code,
       title,
       detail: [
         `${title}${status}.`,
-        api.hint && HINT_REPLACES_ADVICE.has(api.hint) ? undefined : advice,
-        api.retryable ? RETRY : undefined,
-        api.upstreamReason ? `The upstream said: "${redact(api.upstreamReason)}"` : undefined,
-        api.hint ? HINT_TEXT[api.hint] : undefined,
+        // A rejected refresh token is exactly the automatic-refresh setup the advice suggests.
+        err.hint === "refresh_token_rejected" ? undefined : advice,
+        err.retryable ? RETRY : undefined,
+        err.upstreamReason ? `The upstream said: "${redact(err.upstreamReason)}"` : undefined,
+        err.hint ? HINT_TEXT[err.hint] : undefined,
       ]
         .filter(Boolean)
         .join(" "),
-      retryable: api.retryable,
-      ...(api.status ? { upstream_status: api.status } : {}),
+      retryable: err.retryable,
+      ...(err.status ? { upstream_status: err.status } : {}),
     };
   }
   // A tool error, not a JSON-RPC one: it arises while the tool runs, so the

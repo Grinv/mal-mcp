@@ -1,10 +1,10 @@
 // Zod schemas describing the exact return shape of each shaper in ./format.ts
 // (and, where the shape is shared, ./formatOfficial.ts). Used two ways: as a
 // tool's `outputSchema` (MCP structured content, SEP-2106), and — schema-first —
-// by the paired shaper itself, which builds its result and runs it through
-// `<name>Schema.parse()` before returning. A shaper that drifts from its schema
-// throws immediately at the source instead of silently disagreeing with two
-// independently-maintained files.
+// by the paired shaper itself, which builds its result and checks it against
+// `<name>Schema` (errors.ts parseUpstream) before returning. A shaper that drifts
+// from its schema (a key the schema doesn't know) throws a ZodError at the source,
+// reported as internal; a bad upstream value is bad_response.
 //
 // Every object is `z.strictObject(...)` (zod v4's replacement for the legacy
 // `z.object({...}).strict()` chain — identical behavior/JSON Schema, `.strict()` is just

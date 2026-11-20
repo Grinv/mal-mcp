@@ -276,7 +276,7 @@ test("withFallback falls back when Tenrai's data fails its shaper's schema", asy
     fakeLogger(),
     fakeFallback(),
     "anime details",
-    async () => parseUpstream(z.strictObject({ score: z.number() }), { score: "8.75" }),
+    async () => parseUpstream(z.strictObject({ score: z.number() }), { score: "8.75" }, "Tenrai"),
     async () => ({ results: ["official"] }),
   );
   assert.deepEqual(out, { results: ["official"] });
