@@ -296,3 +296,18 @@ test("the current tool call's signal aborts its request, and its retry backoff",
   assert.equal(failing.calls.length, 1);
   assert.ok(Date.now() - started < 400, "stopped during the ~500ms backoff");
 });
+
+test("a tool call's cancellation never aborts a non-GET request", async (t) => {
+  let aborted = false;
+  const mock = mockFetch(async (_url, init) => {
+    init?.signal?.addEventListener("abort", () => (aborted = true));
+    await new Promise((r) => setTimeout(r, 20));
+    return jsonResponse({ ok: true });
+  });
+  installFetch(t, mock);
+  const call = new AbortController();
+  const p = callSignal.run(call.signal, () => client().requestJson("x", { method: "POST" }));
+  setTimeout(() => call.abort(), 5);
+  assert.deepEqual(await p, { ok: true });
+  assert.equal(aborted, false);
+});

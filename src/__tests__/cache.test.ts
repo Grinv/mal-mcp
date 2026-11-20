@@ -211,24 +211,36 @@ test("a stale serve notes its age, and every deduped waiter gets the notes", asy
   assert.deepEqual([x, y], [{ dropped: 1 }, { dropped: 1 }]);
 });
 
-test("one waiter cancelling stops only its own wait, not the shared fetch", async () => {
+test("a shared fetch lives while someone waits, and is aborted when the last one cancels", async () => {
   const cache = new TtlCache<number>(60_000);
   const { promise: gate, resolve: open } = Promise.withResolvers<void>();
   let fetchSignal: AbortSignal | undefined;
   const compute = async () => {
-    fetchSignal = callSignal.getStore(); // what HttpClient would read
+    fetchSignal = callSignal.getStore(); // what HttpClient reads
     await gate;
     return 7;
   };
-  const cancelled = new AbortController();
-  const a = callSignal.run(cancelled.signal, () => cache.wrapStaleOnError("k", compute));
+  const one = new AbortController();
+  const a = callSignal.run(one.signal, () => cache.wrapStaleOnError("k", compute));
   const b = callSignal.run(new AbortController().signal, () =>
     cache.wrapStaleOnError("k", compute),
   );
-  cancelled.abort();
+  one.abort();
   await assert.rejects(a, (err: unknown) => err instanceof ApiError && err.code === "cancelled");
+  assert.equal(fetchSignal?.aborted, false, "another caller still waits");
   open();
   assert.equal(await b, 7);
-  assert.equal(fetchSignal, undefined, "the shared fetch runs under no caller's signal");
   assert.equal(cache.get("k"), 7);
+
+  // A sole caller cancelling aborts the fetch itself (get_anime and every other cached read).
+  const sole = new AbortController();
+  const c = callSignal.run(sole.signal, () =>
+    cache.wrapStaleOnError(
+      "other",
+      () => new Promise<number>(() => (fetchSignal = callSignal.getStore())),
+    ),
+  );
+  sole.abort();
+  await assert.rejects(c, (err: unknown) => err instanceof ApiError && err.code === "cancelled");
+  assert.equal(fetchSignal?.aborted, true);
 });

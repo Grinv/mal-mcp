@@ -44,8 +44,13 @@ export class HttpClient {
 
   async requestJson<T>(path: string, options: RequestOptions = {}): Promise<T> {
     const url = this.#buildUrl(path, options.query);
-    // An explicit signal, else the current tool call's (lib/cancel.ts).
-    const signal = options.signal ?? callSignal.getStore();
+    // An explicit signal, else the current tool call's (lib/cancel.ts) — but only for a GET.
+    // RFC 9110: a GET is safe, so abandoning it loses nothing. Any other method may change
+    // state the server has already applied by the time we'd abort: MAL rotates the refresh
+    // token on every refresh, so an aborted token request would spend the old token and drop
+    // the new one, logging the user out. Those always run to completion.
+    const signal =
+      options.signal ?? ((options.method ?? "GET") === "GET" ? callSignal.getStore() : undefined);
     options = { ...options, signal };
     const retries = options.retries ?? this.#opts.retries ?? 2;
     const timeoutMs = options.timeoutMs ?? this.#opts.timeoutMs ?? 15000;

@@ -139,8 +139,15 @@ npm run check:api      # live upstream health-check (network)
   lib/cancel.ts's `callSignal` (the SDK's `ctx.mcpReq.signal`), and
   `HttpClient` reads it, so a cancelled call's requests, retry backoff and
   rate-limit queue wait all stop (`cancelled`: never retried, never an
-  outage). Work other callers share — TtlCache's deduped fetch — runs under no
-  caller's signal; each waiter stops waiting via `raceAbort()` instead.
+  outage). Two rules keep that safe:
+  - Only a GET is ever abandoned (RFC 9110: safe). Any other method may have
+    changed state by the time we'd abort — MAL rotates the refresh token on
+    every refresh, so an aborted token request would log the user out — so it
+    always runs to completion. Don't pass a call's signal to a non-GET.
+  - Shared work lives while someone waits for it: TtlCache's runs go through
+    lib/singleflight.ts, which reference-counts waiters and aborts a run only
+    when its last waiter cancels. Coalesce new shared work the same way, never
+    under one caller's signal.
 - Degraded data is never silent. Wherever it happens — a stale cache serve
   (`TtlCache`), an official-API fallback (`withFallback`), a malformed entry
   dropped (`#list`, `mapLenient`) — call `note()` (lib/notes.ts); the

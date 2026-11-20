@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { createServer, type AddressInfo } from "node:net";
 import { MalClient } from "../clients/mal.ts";
 import { ApiError } from "../lib/errors.ts";
+import { callSignal } from "../lib/cancel.ts";
 import { TokenStore, type TokenState } from "../lib/tokenStore.ts";
 import { loadConfig } from "../config.ts";
 import { silentLogger, jsonResponse, mockFetch, installFetch } from "./helpers.ts";
@@ -886,4 +887,51 @@ test("the callback page says when the token couldn't be saved", { timeout: 10_00
     }).on("error", reject);
   });
   assert.match(page, /could not be saved/);
+});
+
+// MAL rotates the refresh token on every refresh: an aborted token request would spend the old
+// token and drop the new one, logging the user out. So a cancelled call must not abort it
+// (HttpClient only lets a call's signal abort a GET), and the new token must still be stored.
+test("cancelling a call mid-refresh still completes the refresh and stores the new token", async (t) => {
+  const storePath = tempStorePath("refresh-cancel");
+  rmSync(storePath, { force: true });
+  const config = loadConfig({
+    MAL_ACCESS_TOKEN: "old",
+    MAL_CLIENT_ID: "id",
+    MAL_REFRESH_TOKEN: "r1",
+  });
+  const store = new TokenStore(storePath, silentLogger());
+  const { promise: tokenAnswered, resolve: answerToken } = Promise.withResolvers<void>();
+  let tokenAborted = false;
+  const mock = mockFetch(async (url, init) => {
+    if (url.includes("/oauth2/token")) {
+      init?.signal?.addEventListener("abort", () => (tokenAborted = true));
+      await tokenAnswered; // MAL is slow to answer; the client cancels meanwhile
+      return jsonResponse({ access_token: "new", refresh_token: "r2", expires_in: 3600 });
+    }
+    const auth = new Headers(init?.headers).get("authorization");
+    return auth === "Bearer new"
+      ? jsonResponse({ id: 1, name: "me" })
+      : jsonResponse({ error: "unauthorized" }, { status: 401 });
+  });
+  installFetch(t, mock);
+  try {
+    const client = new MalClient(config, silentLogger(), store);
+    const call = new AbortController();
+    const pending = callSignal.run(call.signal, () => client.getMyUserInfo());
+    pending.catch(() => {}); // its outcome no longer matters once cancelled
+    while (!mock.calls.some((c) => c.url.includes("/oauth2/token"))) {
+      await new Promise((r) => setTimeout(r, 1));
+    }
+    call.abort();
+    answerToken();
+    await pending.catch(() => {});
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(tokenAborted, false, "the token request ran to completion");
+    const persisted = JSON.parse(readFileSync(storePath, "utf8")) as TokenState;
+    assert.equal(persisted.refreshToken, "r2", "the rotated refresh token was stored");
+    assert.equal(persisted.accessToken, "new");
+  } finally {
+    rmSync(storePath, { force: true });
+  }
 });

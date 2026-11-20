@@ -105,9 +105,12 @@ The upstream did not answer within `HTTP_TIMEOUT_MS` (headers and body).
 The client cancelled the call (or disconnected). The MCP SDK sends no response
 to a cancelled call, so this problem is never seen; it exists so a cancelled
 call is never retried, sent to the official-API fallback, or covered by a
-cached copy. Its pending Tenrai requests are aborted, and its place in the
-rate-limit queue is given up unused — except a request other calls are
-waiting on too (a cached read in flight), which finishes for them.
+cached copy. Its pending Tenrai reads are aborted — a read other calls are
+still waiting on (a cached read in flight) only once the last of them cancels
+— and its place in the rate-limit queue is given up unused. Requests that
+change state (a token refresh, a login exchange, a list update) always run to
+completion: aborting one could lose state the server already committed (MAL
+rotates the refresh token on every refresh).
 
 ## bad_request
 

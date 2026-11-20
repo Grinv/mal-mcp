@@ -3,7 +3,8 @@
 // max size) so they can be served as a stale fallback when the upstream is down.
 import { isOutage } from "./errors.ts";
 import { callNotes, note, type CallNotes } from "./notes.ts";
-import { callSignal, raceAbort } from "./cancel.ts";
+import { callSignal } from "./cancel.ts";
+import { SingleFlight } from "./singleflight.ts";
 
 // How long past expiry an entry may still stand in during an outage: a day-old anime page beats
 // an error, but the cache must not resurrect arbitrarily old data in a long-running server.
@@ -21,11 +22,11 @@ export class TtlCache<T> {
   readonly #ttlMs: number;
   readonly #max: number;
   readonly #map = new Map<string, Entry<T>>();
-  // In-flight compute() promises, keyed like #map. Without this, two callers
-  // racing on the same cold/expired key (e.g. two tools reading the same
-  // cached resource at once) would each fire their own upstream request; the
-  // second now shares the first's promise instead.
-  readonly #pending = new Map<string, Promise<{ value: T; notes: CallNotes }>>();
+  // In-flight computes, keyed like #map. Without this, two callers racing on the
+  // same cold/expired key (e.g. two tools reading the same cached resource at
+  // once) would each fire their own upstream request; the second now joins the
+  // first's run instead.
+  readonly #flights = new SingleFlight<{ value: T; notes: CallNotes }>();
 
   constructor(ttlMs: number, max = 500) {
     this.#ttlMs = ttlMs;
@@ -58,7 +59,7 @@ export class TtlCache<T> {
   async wrap(key: string, compute: () => Promise<T>): Promise<T> {
     const hit = this.#fresh(key);
     if (hit) return replay(hit);
-    return replay(await raceAbort(this.#dedupe(key, compute), callSignal.getStore()));
+    return replay(await this.#dedupe(key, compute));
   }
 
   /**
@@ -71,7 +72,7 @@ export class TtlCache<T> {
     const hit = this.#fresh(key);
     if (hit) return replay(hit);
     try {
-      return replay(await raceAbort(this.#dedupe(key, compute), callSignal.getStore()));
+      return replay(await this.#dedupe(key, compute));
     } catch (err) {
       const stale = isOutage(err) ? this.#stale(key) : undefined;
       if (!stale) throw err;
@@ -90,29 +91,24 @@ export class TtlCache<T> {
     return hit && Date.now() - (hit.fetched + this.#ttlMs) <= MAX_STALE_MS ? hit : undefined;
   }
 
-  // Share one in-flight compute() promise across concurrent callers of the
-  // same key, so a cold/expired key triggers exactly one upstream fetch no
-  // matter how many callers race on it. compute() runs in its own notes record,
-  // handed to every waiter with the value. The value is cached exactly once (by
-  // the shared promise, not per-caller) — unless it came from the official-API
+  // Run compute() once per key for every concurrent caller (lib/singleflight.ts):
+  // the run lives while someone waits for it, so the last caller cancelling
+  // aborts its requests (it runs under the flight's own signal, not any one
+  // caller's). It runs in its own notes record, handed to every waiter with the
+  // value. The value is cached exactly once — unless it came from the official-API
   // fallback, which is thinner and would stay pinned for the whole TTL long after
-  // Tenrai recovered. A rejection propagates to every waiter and clears the slot
-  // so the next call retries.
+  // Tenrai recovered. A rejection reaches every waiter, and the next call retries.
   #dedupe(key: string, compute: () => Promise<T>): Promise<{ value: T; notes: CallNotes }> {
-    const inFlight = this.#pending.get(key);
-    if (inFlight) return inFlight;
-    const notes: CallNotes = {};
-    // Shared by every waiter, so no single caller's cancellation may abort it; each waiter
-    // stops waiting on its own (raceAbort above), and a finished fetch still gets cached.
-    const promise = callSignal
-      .run(undefined, () => callNotes.run(notes, compute))
-      .then((value) => {
+    return this.#flights.run(
+      key,
+      async (signal) => {
+        const notes: CallNotes = {};
+        const value = await callSignal.run(signal, () => callNotes.run(notes, compute));
         if (!notes.fallback) this.set(key, value, notes);
         return { value, notes };
-      })
-      .finally(() => this.#pending.delete(key));
-    this.#pending.set(key, promise);
-    return promise;
+      },
+      callSignal.getStore(),
+    );
   }
 }
 
