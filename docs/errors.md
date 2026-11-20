@@ -123,10 +123,15 @@ carries its reason when it sent one. Also used for a login step out of order
 
 The upstream answered with a success status but a body that can't be used:
 invalid JSON (e.g. a CDN or maintenance page), no data at all, or data that
-doesn't match its expected shape (e.g. Tenrai changed a field's type). A complete reply
-like that won't change on an immediate retry, so `retryable` is false, but the
-API itself wasn't reached, so it counts as an outage (see above). The full
-diagnostics are in the server log (stderr).
+doesn't match its expected shape (e.g. Tenrai changed a field's type, or sent a
+negative count). Every response is checked where it comes in, before this
+server touches it, so this is always the upstream's doing; a single malformed
+entry in a list is left out instead (see [Degraded results](#degraded-results)),
+and an unparseable display date is just omitted. A complete reply like that
+won't change on an immediate retry, so `retryable` is false, but the API itself
+wasn't reached, so it counts as an outage (see above). The full diagnostics,
+naming the request path and the fields that failed, are in the server log
+(stderr).
 
 ## unknown
 
@@ -136,7 +141,9 @@ Any other upstream status. The full diagnostics are in the server log
 ## internal
 
 A bug in mal-mcp. The full error (stack and cause chain) is in the server log
-on stderr; please report it.
+on stderr; please report it. This includes a result that fails the tool's own
+`outputSchema`: upstream data was already checked on arrival, so such a result
+was built wrong here, and is never passed off as an upstream failure.
 
 It is returned as a tool result with `isError`, not as a JSON-RPC error: it
 originates while the tool runs, which the MCP spec says SHOULD be reported in

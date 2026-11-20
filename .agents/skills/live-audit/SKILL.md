@@ -155,7 +155,7 @@ reachability only.
 
 Also `npm run check:spec` whenever `notes/tenrai-openapi-spec.json` was
 refreshed (or Tenrai shipped a new version): it checks the code against the
-spec, not one spec against another — every `Raw*` type in `format.ts` against
+spec, not one spec against another — every input schema in `format.ts` against
 each endpoint it parses, and every read tool through the real server on
 spec-generated responses, fully populated and with every nullable field null.
 Diffing old vs new spec misses a field that was nullable in both; that gap

@@ -18,6 +18,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Error texts no longer quote a raw upstream response body, only the upstream's own stated reason.
 - An internal error is logged with its stack and reported as a stable "internal error" instead of its raw message.
 - `login_mal` without `MAL_CLIENT_ID` says to set it, instead of telling the user to run `login_mal`.
+- A malformed entry inside a result's own lists (a genre, credit, relation, streaming link, score bucket) is left out and counted in `notice`, like a malformed top-level entry, instead of failing the whole lookup.
 
 ### Added
 

@@ -27,15 +27,17 @@ src/
   config.ts       # env → validated Config (zod)
   version.ts      # VERSION/USER_AGENT string, kept in sync with package.json (version.test.ts)
   lib/            # http, rateLimit, cache, tokenStore, oauthLogin, errors, logger,
-                  # result, format(+formatOfficial for the fallback's response shaping)
-                  # format.schemas.ts: Zod schemas mirroring every format.ts/formatOfficial.ts
-                  # shaper, PLUS clients/mal.ts's trimList()/deleteMy*ListItem() outputs
-                  # (myListSchema, deleteAnimeItemSchema, deleteMangaItemSchema — shaped/
-                  # client-synthesized output, not raw upstream passthrough, so they live
-                  # here rather than in mal.ts); each tool's outputSchema, AND (schema-first)
-                  # the paired shaper itself checks its own result against it (errors.ts
-                  # parseUpstream(): a bad upstream value is bad_response) before
-                  # returning
+                  # result, format(+formatOfficial for the fallback's response shaping):
+                  # each holds the raw*/official* INPUT schemas its client reads responses
+                  # through (HttpClient.getJson's `schema`) and the typed shapers built
+                  # on their z.output; upstream.ts (opt/lenientArray/lenientDate: every
+                  # leniency toward upstream data, stated once);
+                  # format.schemas.ts: the OUTPUT schemas — each tool's outputSchema, and
+                  # (as z.input) the type its shaper builds, PLUS clients/mal.ts's
+                  # trimList()/deleteMy*ListItem() outputs (myListSchema,
+                  # deleteAnimeItemSchema, deleteMangaItemSchema — shaped/client-synthesized
+                  # output, not raw upstream passthrough, so they live here rather than in
+                  # mal.ts)
   clients/        # tenrai.ts (reads) + tenraiEnums.ts (every enum-shaped query param Tenrai
                   # accepts, as `as const` arrays — the single source of truth read.ts's
                   # z.enum(...) calls build from) + tenraiParams.ts (TenraiClient's param
@@ -67,7 +69,8 @@ scripts/          # dev tooling, .ts run directly by node (typechecked with src/
                   # preversion-check.ts (npm version gate — see .agents/skills/release/SKILL.md),
                   # check-changelog-coverage.ts (see docs-consistency-check skill),
                   # check-chainable-optional-fields.ts (see tool-description-check skill),
-                  # check-spec.ts (Raw types and every read tool vs the Tenrai spec),
+                  # check-spec.ts (format.ts's input schemas and every read tool vs the
+                  # Tenrai spec),
                   # decode-stack.ts (maps a user's logged stack to source lines — see
                   # "Reading a reported stack"),
                   # audit-bundle.ts (npm audit of the bundled packages; CI)
@@ -155,7 +158,7 @@ npm run check:spec     # Tenrai shapers vs notes/tenrai-openapi-spec.json (run a
     under one caller's signal.
 - Degraded data is never silent. Wherever it happens — a stale cache serve
   (`TtlCache`), an official-API fallback (`withFallback`), a malformed entry
-  dropped (`#list`, `mapLenient`) — call `note()` (lib/notes.ts); the
+  dropped (lib/upstream.ts's `lenientArray`) — call `note()` (lib/notes.ts); the
   AsyncLocalStorage record `registerTools()` opens per call collects it, and
   `jsonResult()` turns it into the `notice` field the model reads (every
   outputSchema gets it from `registerTools()`) plus typed `_meta` keys for the
@@ -163,17 +166,38 @@ npm run check:spec     # Tenrai shapers vs notes/tenrai-openapi-spec.json (run a
 - Every tool declares an `outputSchema` (SEP-2106, MCP structured content) — add
   or reuse a schema in `format.schemas.ts` (or the matching client's loose
   schema, e.g. in `clients/mal.ts`) for any new tool.
+- Upstream data is checked once, where it comes in, and typed from there on.
+  Every response is read through an **input** schema (`HttpClient.getJson()`'s
+  `schema`): a tolerant reader, `z.looseObject()` with only the fields a
+  shaper reads, built from lib/upstream.ts — null reads as absent (`opt`), a
+  malformed list element is left out and noted (`lenientArray`), a cosmetic
+  date that doesn't parse reads as absent (`lenientDate`). Constraints that
+  are properties of the upstream data (non-negative counts, positive ids)
+  belong there too. Its types (`z.output`) replace hand-written `Raw*`
+  interfaces — never write one. Shapers are plain typed mappings from that
+  input to `z.input<typeof outputSchema>` (type nested list entries
+  explicitly, `(e): Out<typeof entrySchema> =>`, or their extra keys go
+  unchecked), and `ToolSpec.handler` returns `z.input<Out>`, so the compiler
+  checks a tool against what it advertises and the official-API fallback
+  against Tenrai (`withFallback<T>`). Where a failure surfaces says whose it
+  is: an input schema rejecting a body is the upstream's `bad_response` (an
+  outage: the fallback or a cached copy may cover it); a result failing its
+  outputSchema in `registerTools()`'s runtime check is ours, `internal`.
+  Leave a field `undefined` to omit it (`jsonResult()` sends the wire form) —
+  `nonEmpty()` for a list that should vanish when empty.
 - Schemas in `format.schemas.ts` are `z.strictObject()` (they describe shaped/
   summarized output — an unexpected field means the shaper and schema have
-  drifted). Schemas in `clients/mal.ts` (`MyUserInfoSchema`,
-  `MalListResponseSchema`, `ListStatusUpdateResponseSchema`) are deliberately
-  `z.looseObject()` instead — they validate raw upstream responses forwarded
-  near-verbatim (MAL may extend them later). Don't unify the two styles.
+  drifted) and pure shape: no `.catch()`/`.transform()`, since degrading
+  upstream data is the input schemas' job. Schemas in `clients/mal.ts`
+  (`MyUserInfoSchema`, `MalListResponseSchema`, `ListStatusUpdateResponseSchema`)
+  are deliberately `z.looseObject()` instead — they validate raw upstream
+  responses forwarded near-verbatim (MAL may extend them later); the two that
+  double as an outputSchema stay pure shape too. Don't unify the two styles.
   (`z.strictObject()`/`z.looseObject()` are zod v4's non-legacy replacements
   for the `.object({...}).strict()`/`.passthrough()` chains — `.extend()` on
   a `z.strictObject()`-derived schema keeps it strict with no need to
   re-append `.strict()`.)
-- `.optional()` in a raw `Raw*` input type (format.ts) is correct defensiveness —
+- `opt()`/`.optional()` in an input schema (format.ts) is correct defensiveness —
   JSON off the wire is never guaranteed. Don't let that same `.optional()` carry
   through unexamined into the paired **output** schema in `format.schemas.ts`: if
   any tool's description promises a field is chainable ("obtain the mal_id from
@@ -206,9 +230,10 @@ npm run check:spec     # Tenrai shapers vs notes/tenrai-openapi-spec.json (run a
   `z.custom()` anywhere in a tool's `inputSchema`/`outputSchema` throws at
   _registration_ time (crashes `tools/list` for every tool, not just the
   offending one) rather than degrading gracefully. None are currently used in
-  any tool schema — keep it that way; if a genuine need for one comes up,
-  model it as a string/number instead (as `z.iso.date()` already does for
-  dates) rather than reaching for the "obvious" zod type.
+  any tool schema — keep it that way (input schemas for upstream responses are
+  never advertised, so their `.transform()`/`.catch()` are fine); if a genuine
+  need for one comes up, model it as a string/number instead (as `z.iso.date()`
+  already does for dates) rather than reaching for the "obvious" zod type.
 - Write tool `description`s and per-field `.describe()` text for the calling
   model: explain when to use a tool and what each parameter means. Check new
   or edited descriptions against the `tool-description-check` skill (Glama's
