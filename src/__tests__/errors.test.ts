@@ -79,12 +79,12 @@ test("ApiError carries an optional hint that defaults to undefined", () => {
   assert.equal(hinted.hint, "client_id_would_help");
 });
 
-// A shaper's schema rejecting an upstream value (Tenrai changed a field's type) is the upstream
-// answering unusably — bad_response, an outage the fallback and a cached copy may cover. A key
-// the strict schema doesn't know can only come from the shaper itself: our drift, so it stays a
-// ZodError and reports as internal instead of hiding behind the fallback.
-test("parseUpstream: a rejected value is bad_response; an unknown key stays our bug", () => {
-  const schema = z.strictObject({ score: z.number() });
+// An input schema rejecting an upstream value (Tenrai changed a field's type) is the upstream
+// answering unusably — bad_response, an outage the fallback and a cached copy may cover. This
+// server's own mistakes can't reach parseUpstream: shapers run after it, and registerTools'
+// outputSchema check reports theirs as internal (spec.test.ts).
+test("parseUpstream: anything the schema rejects is the upstream's bad_response", () => {
+  const schema = z.looseObject({ score: z.number() });
   assert.deepEqual(parseUpstream(schema, { score: 8.75 }, "Tenrai"), { score: 8.75 });
   assert.throws(
     () => parseUpstream(schema, { score: "8.75" }, "Tenrai"),
@@ -93,10 +93,6 @@ test("parseUpstream: a rejected value is bad_response; an unknown key stays our 
       err.code === "bad_response" &&
       isOutage(err) &&
       /from Tenrai: score:/.test(err.message),
-  );
-  assert.throws(
-    () => parseUpstream(schema, { score: 8.75, emitted_by_shaper: 1 }, "Tenrai"),
-    (err: unknown) => err instanceof z.ZodError && !isOutage(err),
   );
   assert.equal(isOutage(new Error("bug")), false);
 });

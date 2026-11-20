@@ -1,10 +1,11 @@
 // Zod schemas describing the exact return shape of each shaper in ./format.ts
 // (and, where the shape is shared, ./formatOfficial.ts). Used two ways: as a
-// tool's `outputSchema` (MCP structured content, SEP-2106), and — schema-first —
-// by the paired shaper itself, which builds its result and checks it against
-// `<name>Schema` (errors.ts parseUpstream) before returning. A shaper that drifts
-// from its schema (a key the schema doesn't know) throws a ZodError at the source,
-// reported as internal; a bad upstream value is bad_response.
+// tool's `outputSchema` (MCP structured content, SEP-2106), and as the type each
+// shaper builds (its z.input), so the compiler checks a shaper against the schema
+// it is advertised under. They describe shape only — no .catch()/.transform():
+// upstream data was already checked, and degraded, by the input schemas it was read
+// through (format.ts, lib/upstream.ts). What fails here at runtime (registerTools
+// checks every result) was built wrong by this server: reported as internal.
 //
 // Every object is `z.strictObject(...)` (zod v4's replacement for the legacy
 // `z.object({...}).strict()` chain — identical behavior/JSON Schema, `.strict()` is just
@@ -14,9 +15,8 @@
 // chain (animeDetailSchema, mangaDetailSchema, producerDetailSchema below) needs no trailing
 // `.strict()`/`z.strictObject()` of its own: `.extend()` on a strictObject
 // still rejects any key its shape doesn't declare.
-// `.optional()` marks a field that can be a genuinely absent key —
-// either because format.ts's `clean()` dropped an undefined/empty-array value,
-// or because the raw upstream field itself was never guaranteed present.
+// `.optional()` marks a field that can be a genuinely absent key — a shaper leaves it
+// undefined (an empty list, a zero score, a field upstream didn't send) and it doesn't go out.
 import { z } from "zod";
 
 // ---- shared sub-shapes -------------------------------------------------------
@@ -213,8 +213,7 @@ const recentRecommendationEntitySchema = z.strictObject({
 export const recentRecommendationEntrySchema = z.strictObject({
   entries: z.array(recentRecommendationEntitySchema),
   content: z.string().optional(),
-  // .catch(undefined): an unparseable date degrades to absent instead of dropping the whole pair.
-  date: z.iso.datetime({ offset: true }).optional().catch(undefined),
+  date: z.iso.datetime({ offset: true }).optional(),
   user: z.string().optional(),
 });
 
@@ -228,8 +227,7 @@ export const reviewEntrySchema = z.strictObject({
   // own decimal average `score`, e.g. 8.75).
   score: z.int().min(1).max(10).optional(),
   tags: z.array(z.string()),
-  // .catch(undefined): an unparseable date degrades to absent instead of dropping the whole review.
-  date: z.iso.datetime({ offset: true }).optional().catch(undefined),
+  date: z.iso.datetime({ offset: true }).optional(),
   review: z.string().optional(),
   url: z.string().optional(),
   is_spoiler: z.boolean().optional(),
@@ -257,8 +255,7 @@ export const episodeEntrySchema = z.strictObject({
   // Forum reply count (Tenrai 1.0.10) — a rough proxy for how much an episode was talked about.
   replies: z.int().nonnegative().optional(),
   image_url: z.string().optional(),
-  // .catch(undefined): an unparseable date degrades to absent instead of dropping the whole episode.
-  aired: z.iso.datetime({ offset: true }).optional().catch(undefined),
+  aired: z.iso.datetime({ offset: true }).optional(),
   score: z.number().optional(),
   filler: z.boolean().optional(),
   recap: z.boolean().optional(),
@@ -392,9 +389,7 @@ export const producerSchema = z.strictObject({
   name: z.string().optional(),
   count: z.int().nonnegative().optional(),
   favorites: z.int().nonnegative().optional(),
-  // .catch(undefined): an unparseable date degrades to absent instead of failing the whole lookup
-  // (unlike list endpoints, a single-producer fetch has no sibling item to fall back on).
-  established: z.iso.datetime({ offset: true }).optional().catch(undefined),
+  established: z.iso.datetime({ offset: true }).optional(),
   url: z.string().optional(),
   image_url: z.string().optional(),
 });
@@ -464,8 +459,7 @@ export const seasonsListSchema = z.strictObject({ seasons: z.array(seasonEntrySc
 export const newsItemSchema = z.strictObject({
   mal_id: z.int().positive().optional(),
   title: z.string().optional(),
-  // .catch(undefined): an unparseable date degrades to absent instead of dropping the whole item.
-  date: z.iso.datetime({ offset: true }).optional().catch(undefined),
+  date: z.iso.datetime({ offset: true }).optional(),
   author: z.string().optional(),
   comments: z.int().nonnegative().optional(),
   excerpt: z.string().optional(),

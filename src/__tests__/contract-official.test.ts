@@ -17,7 +17,7 @@ const skip =
 const client = new OfficialReadsClient(loadConfig(), silentLogger());
 
 test(
-  "live: searchAnimeOfficial maps a real response onto AnimeSummaryFields",
+  "live: searchAnimeOfficial maps a real response onto the anime summary shape",
   { skip },
   async () => {
     const res = (await client.searchAnimeOfficial({ q: "frieren", limit: 1 })) as {
