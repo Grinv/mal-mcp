@@ -153,6 +153,16 @@ client-side header/config fix. Don't treat a `check:api` pass/fail on a given
 route as evidence for or against such a fix; it's testing raw upstream
 reachability only.
 
+Also `npm run check:spec` whenever `notes/tenrai-openapi-spec.json` was
+refreshed (or Tenrai shipped a new version): it checks the code against the
+spec, not one spec against another — every `Raw*` type in `format.ts` against
+each endpoint it parses, and every read tool through the real server on
+spec-generated responses, fully populated and with every nullable field null.
+Diffing old vs new spec misses a field that was nullable in both; that gap
+let every episode's `images.jpg.image_url: null` empty `get_anime_episodes`
+unnoticed. Its "declared but not sent" list is for reading, not failing —
+check any entry a shaper actually reads on that endpoint.
+
 All green is a **baseline, not proof of correctness** — it only confirms
 nothing already-covered regressed. It says nothing about whether the
 interesting logic (error/exception branches especially) is covered at all —

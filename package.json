@@ -49,6 +49,7 @@
     "sync:manifest": "node scripts/sync-manifest.ts",
     "lint": "eslint .",
     "check:api": "node scripts/check-api.ts",
+    "check:spec": "node scripts/check-spec.ts",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "start": "node dist/index.js",

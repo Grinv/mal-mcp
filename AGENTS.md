@@ -66,6 +66,7 @@ scripts/          # dev tooling, .ts run directly by node (typechecked with src/
                   # preversion-check.ts (npm version gate — see .agents/skills/release/SKILL.md),
                   # check-changelog-coverage.ts (see docs-consistency-check skill),
                   # check-chainable-optional-fields.ts (see tool-description-check skill),
+                  # check-spec.ts (Raw types and every read tool vs the Tenrai spec),
                   # audit-bundle.ts (npm audit of the bundled packages; CI)
 .agents/skills/   # reusable agent workflows for this repo (e.g. live-audit/) —
                   # plain Markdown with a YAML frontmatter name/description,
@@ -88,6 +89,7 @@ npm run test:coverage  # same, with coverage (gate: ~80%)
 npm run lint           # eslint
 npm run format         # prettier --write
 npm run check:api      # live upstream health-check (network)
+npm run check:spec     # Tenrai shapers vs notes/tenrai-openapi-spec.json (run after refreshing it)
 ```
 
 ## Conventions
