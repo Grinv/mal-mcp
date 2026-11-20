@@ -70,6 +70,11 @@ interface AnimeMangaSearchParamsBase extends SearchParamsBase {
   score?: number;
   min_score?: number;
   max_score?: number;
+  min_scored_by?: number;
+  max_scored_by?: number;
+  year?: number[];
+  min_year?: number;
+  max_year?: number;
   ids?: string;
   start_date?: string;
   end_date?: string;
@@ -96,6 +101,9 @@ interface TopParamsBase {
   max_score?: number;
   min_members?: number;
   max_members?: number;
+  year?: number[];
+  min_year?: number;
+  max_year?: number;
   sfw?: boolean;
   sfw_strict?: boolean;
   limit?: number;

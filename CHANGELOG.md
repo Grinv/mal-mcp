@@ -21,6 +21,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Add start-year filters (`year`, `min_year`/`max_year`) to `search_anime`/`search_manga` and `get_top_anime`/`get_top_manga`, and `min_scored_by`/`max_scored_by` to `search_anime`/`search_manga`.
+- Add trend orderings to anime/manga search and seasonal lists: `score_change_30d` (score movement over 30 days), `score_spread` (how divisive), `members_gained_7d` (what's catching on), plus `added`, `title_english` and `title_japanese`; and new count/date orderings for characters, people, producers and interest stacks.
+- Add `today`/`tomorrow` to `get_anime_schedule`'s `day`.
+- Add `filler`/`recap` filters to `get_anime_episodes`, and `limit` to `get_anime_news`/`get_manga_news`.
 - Say when a result is degraded — served from the official-API fallback, a cached copy while Tenrai is down, or with malformed upstream entries left out — in a `notice` field the model reads, with typed `_meta` keys for client applications. See [docs/errors.md](docs/errors.md#degraded-results).
 - Attach every tool error as an RFC 9457 problem in `_meta["io.github.Grinv.mal-mcp/problem"]` (type, title, detail, retryable, upstream status) for client applications; the error text the model reads is its `detail`. See [docs/errors.md](docs/errors.md).
 - Add `min_score`/`max_score` and `min_members`/`max_members` to `get_top_anime`/`get_top_manga`.

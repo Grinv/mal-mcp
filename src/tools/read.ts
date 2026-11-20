@@ -154,11 +154,53 @@ const maxMembers = z
       "surfaces lesser-known entries.",
   );
 /** get_top_anime/get_top_manga's score and popularity bounds; Tenrai-only (see each description). */
+const yearValue = z.int().min(1).max(9999);
+/** Start-year filters, shared by get_top_* and search_* (Tenrai takes the same three on both). */
+const yearParams = {
+  year: z
+    .array(yearValue)
+    .min(1)
+    .max(25)
+    .describe(
+      "Only entries that started (aired/published) in one of these calendar years, e.g. [2024]. " +
+        "For anime this can differ from MAL's season year. Cannot be combined with " +
+        "min_year/max_year.",
+    )
+    .optional(),
+  min_year: yearValue
+    .describe("Only entries that started in this calendar year or later.")
+    .optional(),
+  max_year: yearValue
+    .describe("Only entries that started in this calendar year or earlier.")
+    .optional(),
+};
 const topRangeParams = {
   min_score: minScore.optional(),
   max_score: maxScore.optional(),
   min_members: minMembers.optional(),
   max_members: maxMembers.optional(),
+  ...yearParams,
+};
+const scoredByParams = {
+  min_scored_by: z
+    .int()
+    .min(0)
+    .describe(
+      "Minimum number of MAL users who scored the entry, inclusive — screens out scores based on a handful of votes.",
+    )
+    .optional(),
+  max_scored_by: z
+    .int()
+    .min(0)
+    .describe("Maximum number of MAL users who scored the entry, inclusive.")
+    .optional(),
+};
+/** get_top_*: Tenrai rejects `year` together with `min_year`/`max_year`. */
+const notYearAndRange = (a: { year?: number[]; min_year?: number; max_year?: number }) =>
+  !(a.year && (a.min_year !== undefined || a.max_year !== undefined));
+const notYearAndRangeError = {
+  message: "`year` cannot be combined with `min_year`/`max_year` — pass one or the other.",
+  path: ["year"],
 };
 const searchIds = (kind: string) =>
   commaIds.describe(
@@ -245,7 +287,16 @@ const seasonListParams = {
     )
     .optional(),
   kids: kidsFlag.optional(),
-  order_by: z.enum(SEASON_ORDER_BY).describe("Field to order by. Defaults to members.").optional(),
+  order_by: z
+    .enum(SEASON_ORDER_BY)
+    .describe(
+      "Field to order by. Defaults to members. Beyond the plain fields: `added` = date MAL added " +
+        "the entry, " +
+        "`score_change_30d` = change in MAL score over the last 30 days (risers with sort=desc, " +
+        "fallers with asc), `score_spread` = standard deviation of user scores (higher = more " +
+        "divisive), `members_gained_7d` = net new members over 7 days (what is catching on now).",
+    )
+    .optional(),
   sort: sortDir.optional(),
   ...sfwParams,
   limit: limit.optional(),
@@ -284,7 +335,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
         "anything shorter, so a filter-only or 1-2 character search has no fallback), " +
         "transparently retries via the official API, which " +
         "ignores every filter except `q`/`sfw`/`limit`/`page` (`type`/`status`/`genres`/`genres_exclude`/" +
-        "`rating`/`score`/`min_score`/`max_score`/`ids`/`letter`/`producers`/`start_date`/`end_date`/" +
+        "`rating`/`score`/`min_score`/`max_score`/`min_scored_by`/`max_scored_by`/`year`/`min_year`/`max_year`/`ids`/`letter`/`producers`/`start_date`/`end_date`/" +
         "`unapproved`/`order_by`/`sort` are silently dropped), " +
         `always returns empty ${gapList(ANIME_LIST_FALLBACK_GAPS)} (no official-API ` +
         "equivalent for any of these), and — for a query with no real title match — comes back with a page of " +
@@ -318,6 +369,8 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
             .optional(),
           min_score: minScore.optional(),
           max_score: maxScore.optional(),
+          ...scoredByParams,
+          ...yearParams,
           ids: searchIds("anime").optional(),
           producers: commaIds
             .describe(
@@ -328,13 +381,22 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
           end_date: endDate.optional(),
           unapproved: unapproved.optional(),
           letter: letterFilter.optional(),
-          order_by: z.enum(ANIME_ORDER_BY).describe("Field to order by.").optional(),
+          order_by: z
+            .enum(ANIME_ORDER_BY)
+            .describe(
+              "Field to order by. Beyond the plain fields: `added` = date MAL added the entry, " +
+                "`score_change_30d` = change in MAL score over the last 30 days (risers with sort=desc, " +
+                "fallers with asc), `score_spread` = standard deviation of user scores (higher = more " +
+                "divisive), `members_gained_7d` = net new members over 7 days (what is catching on now).",
+            )
+            .optional(),
           sort: sortDir.optional(),
           ...sfwParams,
           limit: limit.optional(),
           page: page.optional(),
         })
-        .refine(notBothQAndLetter, notBothQAndLetterError),
+        .refine(notBothQAndLetter, notBothQAndLetterError)
+        .refine(notYearAndRange, notYearAndRangeError),
       outputSchema: listPageSchema(animeSummarySchema),
       annotations: READ_ONLY,
       handler: (args) => tenrai.searchAnime(args),
@@ -349,7 +411,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
         "anything shorter, so a filter-only or 1-2 character search has no fallback), " +
         "transparently retries via the official API, which " +
         "ignores every filter except `q`/`sfw`/`limit`/`page` (`type`/`status`/`genres`/`genres_exclude`/" +
-        "`score`/`min_score`/`max_score`/`ids`/`letter`/`magazines`/`start_date`/`end_date`/" +
+        "`score`/`min_score`/`max_score`/`min_scored_by`/`max_scored_by`/`year`/`min_year`/`max_year`/`ids`/`letter`/`magazines`/`start_date`/`end_date`/" +
         "`unapproved`/`order_by`/`sort` are silently dropped), " +
         `always returns empty ${gapList(MANGA_LIST_FALLBACK_GAPS)} (no official-API equivalent), and — for` +
         " a query with no real title match — comes back with a page of " +
@@ -382,6 +444,8 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
             .optional(),
           min_score: minScore.optional(),
           max_score: maxScore.optional(),
+          ...scoredByParams,
+          ...yearParams,
           ids: searchIds("manga").optional(),
           magazines: commaIds
             .describe(
@@ -392,13 +456,22 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
           end_date: endDate.optional(),
           unapproved: unapproved.optional(),
           letter: letterFilter.optional(),
-          order_by: z.enum(MANGA_ORDER_BY).describe("Field to order by.").optional(),
+          order_by: z
+            .enum(MANGA_ORDER_BY)
+            .describe(
+              "Field to order by. Beyond the plain fields: " +
+                "`score_change_30d` = change in MAL score over the last 30 days (risers with sort=desc, " +
+                "fallers with asc), `score_spread` = standard deviation of user scores (higher = more " +
+                "divisive), `members_gained_7d` = net new members over 7 days (what is catching on now).",
+            )
+            .optional(),
           sort: sortDir.optional(),
           ...sfwParams,
           limit: limit.optional(),
           page: page.optional(),
         })
-        .refine(notBothQAndLetter, notBothQAndLetterError),
+        .refine(notBothQAndLetter, notBothQAndLetterError)
+        .refine(notYearAndRange, notYearAndRangeError),
       outputSchema: listPageSchema(mangaSummarySchema),
       annotations: READ_ONLY,
       handler: (args) => tenrai.searchManga(args),
@@ -470,12 +543,25 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
       name: "get_anime_episodes",
       title: "Get anime episodes",
       description:
-        "List an anime's episodes (by mal_id) with titles, air dates and filler/recap flags. " +
+        "List an anime's episodes (by mal_id) with titles, air dates and filler/recap flags; " +
+        "`filler`/`recap` filter on those flags (e.g. a watch order that skips filler). " +
         "Paginated (~100 per page); use `page` for long-running series. Get the mal_id from search_anime.",
-      inputSchema: z.strictObject({ id: malId, page: page.optional() }),
+      inputSchema: z.strictObject({
+        id: malId,
+        filler: z
+          .boolean()
+          .describe("true: only filler episodes; false: leave filler episodes out.")
+          .optional(),
+        recap: z
+          .boolean()
+          .describe("true: only recap episodes; false: leave recap episodes out.")
+          .optional(),
+        page: page.optional(),
+      }),
       outputSchema: episodesSchema,
       annotations: READ_ONLY,
-      handler: ({ id, page: pg }) => tenrai.getAnimeEpisodes(id, pg),
+      handler: ({ id, page: pg, filler, recap }) =>
+        tenrai.getAnimeEpisodes(id, { page: pg, filler, recap }),
     }),
     defineTool({
       name: "get_anime_videos",
@@ -631,19 +717,26 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
         "ranking instead of `type` + `filter`: `filter` wins over `type`; a `type` with no " +
         "official ranking (ona, music, cm, pv, tv_special) or more than one `type` is dropped, " +
         "and with nothing usable left the all-time ranking is returned; " +
-        "`rating`, `min_score`/`max_score` and `min_members`/`max_members` are ignored entirely, " +
+        "`rating`, `min_score`/`max_score`, `min_members`/`max_members` and the year filters " +
+        "are ignored entirely, " +
         `${gapList(ANIME_LIST_FALLBACK_GAPS)} come back ` +
         "empty, and `sfw_strict` degrades to the same filtering as `sfw` (the official API can't " +
         "separate adult-rated from Ecchi-tagged-but-safely-rated).",
-      inputSchema: z.strictObject({
-        type: z.array(animeType).min(1).describe("Restrict to one or more media types.").optional(),
-        filter: z.enum(ANIME_TOP_FILTERS).describe("Special ranking filter.").optional(),
-        rating: ratingFilter.optional(),
-        ...topRangeParams,
-        ...sfwParams,
-        limit: limit.optional(),
-        page: page.optional(),
-      }),
+      inputSchema: z
+        .strictObject({
+          type: z
+            .array(animeType)
+            .min(1)
+            .describe("Restrict to one or more media types.")
+            .optional(),
+          filter: z.enum(ANIME_TOP_FILTERS).describe("Special ranking filter.").optional(),
+          rating: ratingFilter.optional(),
+          ...topRangeParams,
+          ...sfwParams,
+          limit: limit.optional(),
+          page: page.optional(),
+        })
+        .refine(notYearAndRange, notYearAndRangeError),
       outputSchema: listPageSchema(animeSummarySchema),
       annotations: READ_ONLY,
       handler: (args) => tenrai.getTopAnime(args),
@@ -659,22 +752,25 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
         "ranking and is dropped, bypopularity/favorite win over `type`, a single `type` maps " +
         "to its closest official ranking (novel and lightnovel share one), more than one `type` " +
         "is dropped, and with nothing usable left the all-time ranking is returned; " +
-        "`min_score`/`max_score` and `min_members`/`max_members` are ignored entirely, " +
+        "`min_score`/`max_score`, `min_members`/`max_members` and the year filters are ignored " +
+        "entirely, " +
         `${gapList(MANGA_LIST_FALLBACK_GAPS)} come back ` +
         "empty, and `sfw_strict` degrades to the same filtering as `sfw` (the official API can't " +
         "separate adult-rated from Ecchi-tagged-but-safely-rated).",
-      inputSchema: z.strictObject({
-        type: z
-          .array(mangaType)
-          .min(1)
-          .describe("Restrict to one or more publication types.")
-          .optional(),
-        filter: z.enum(MANGA_TOP_FILTERS).describe("Special ranking filter.").optional(),
-        ...topRangeParams,
-        ...sfwParams,
-        limit: limit.optional(),
-        page: page.optional(),
-      }),
+      inputSchema: z
+        .strictObject({
+          type: z
+            .array(mangaType)
+            .min(1)
+            .describe("Restrict to one or more publication types.")
+            .optional(),
+          filter: z.enum(MANGA_TOP_FILTERS).describe("Special ranking filter.").optional(),
+          ...topRangeParams,
+          ...sfwParams,
+          limit: limit.optional(),
+          page: page.optional(),
+        })
+        .refine(notYearAndRange, notYearAndRangeError),
       outputSchema: listPageSchema(mangaSummarySchema),
       annotations: READ_ONLY,
       handler: (args) => tenrai.getTopManga(args),
@@ -701,15 +797,17 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
       title: "Get broadcast schedule",
       description:
         "Get the anime broadcast schedule (air times in JST), optionally for a single weekday " +
-        "(or the `unknown`/`other` buckets Tenrai uses for shows with no fixed weekly slot). " +
+        "or for today/tomorrow (or the `unknown`/`other` buckets Tenrai uses for shows with no " +
+        "fixed weekly slot). " +
         "`broadcast` is only present for currently-airing shows. Defaults to 25 results if " +
         "`limit` is omitted; use `page` for further results.",
       inputSchema: z.strictObject({
         day: z
           .enum(SCHEDULE_DAYS)
           .describe(
-            "Weekday to filter by, or `unknown`/`other` for shows with no fixed weekly " +
-              "slot. Omit for the whole week.",
+            "Weekday to filter by, `today`/`tomorrow` (by the date in Japan, so they roll over " +
+              "at 15:00 UTC), or `unknown`/`other` for shows with no fixed weekly slot. Omit " +
+              "for the whole week.",
           )
           .optional(),
         ...sfwParams,
@@ -767,7 +865,14 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
         "mal_id and want its full cast.",
       inputSchema: z.strictObject({
         q: qText.describe("Character name."),
-        order_by: z.enum(CHARACTER_ORDER_BY).describe("Field to order by.").optional(),
+        order_by: z
+          .enum(CHARACTER_ORDER_BY)
+          .describe(
+            "Field to order by. The counts — `appearances` (anime + manga), `anime_appearances`, " +
+              "`manga_appearances`, `main_roles`, `supporting_roles`, `voice_languages`, " +
+              "`voice_actors` — and `favorites` list the most first unless sort=asc.",
+          )
+          .optional(),
         sort: sortDir.optional(),
         letter: letterFilter.optional(),
         limit: limit.optional(),
@@ -801,7 +906,15 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
         "needed by get_person.",
       inputSchema: z.strictObject({
         q: qText.describe("Person name."),
-        order_by: z.enum(PERSON_ORDER_BY).describe("Field to order by.").optional(),
+        order_by: z
+          .enum(PERSON_ORDER_BY)
+          .describe(
+            "Field to order by. `anime_credits`/`manga_credits` = number of credited works, " +
+              "`voice_roles` = number of characters voiced, `debut`/`last_credit` = start year of " +
+              "the earliest/latest credited work. Counts and `favorites` list the most first " +
+              "unless sort=asc.",
+          )
+          .optional(),
         sort: sortDir.optional(),
         letter: letterFilter.optional(),
         limit: limit.optional(),
@@ -935,7 +1048,13 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
         "links).",
       inputSchema: z.strictObject({
         q: qText.describe("Filter by name.").optional(),
-        order_by: z.enum(PRODUCER_ORDER_BY).describe("Field to order by.").optional(),
+        order_by: z
+          .enum(PRODUCER_ORDER_BY)
+          .describe(
+            "Field to order by. `count` = number of credited anime, `established` = founding " +
+              "date, `debut`/`last_credit` = start year of the earliest/latest credited anime.",
+          )
+          .optional(),
         sort: sortDir.optional(),
         letter: letterFilter.optional(),
         limit: limit.optional(),
@@ -1049,12 +1168,14 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
         "result down sharply (not necessarily to zero) rather than being a no-op.",
       inputSchema: z.strictObject({
         id: malId,
+        limit: limit.optional(),
         page: page.optional(),
         ...sfwParams,
       }),
       outputSchema: listPageSchema(newsItemSchema),
       annotations: READ_ONLY,
-      handler: ({ id, page: pg, sfw, sfw_strict }) => tenrai.getAnimeNews(id, pg, sfw, sfw_strict),
+      handler: ({ id, limit: lim, page: pg, sfw, sfw_strict }) =>
+        tenrai.getAnimeNews(id, { limit: lim, page: pg, sfw, sfwStrict: sfw_strict }),
     }),
     defineTool({
       name: "get_manga_news",
@@ -1067,12 +1188,14 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
         "result down sharply (not necessarily to zero) rather than being a no-op.",
       inputSchema: z.strictObject({
         id: malId,
+        limit: limit.optional(),
         page: page.optional(),
         ...sfwParams,
       }),
       outputSchema: listPageSchema(newsItemSchema),
       annotations: READ_ONLY,
-      handler: ({ id, page: pg, sfw, sfw_strict }) => tenrai.getMangaNews(id, pg, sfw, sfw_strict),
+      handler: ({ id, limit: lim, page: pg, sfw, sfw_strict }) =>
+        tenrai.getMangaNews(id, { limit: lim, page: pg, sfw, sfwStrict: sfw_strict }),
     }),
     // ---- Interest Stacks (user-curated MAL lists) ----------------------------
 

@@ -48,6 +48,12 @@ export const ANIME_ORDER_BY = [
   "popularity",
   "members",
   "favorites",
+  "title_english",
+  "title_japanese",
+  "added",
+  "score_change_30d",
+  "score_spread",
+  "members_gained_7d",
 ] as const;
 export const MANGA_ORDER_BY = [
   "mal_id",
@@ -62,11 +68,35 @@ export const MANGA_ORDER_BY = [
   "popularity",
   "members",
   "favorites",
+  "title_english",
+  "title_japanese",
+  "score_change_30d",
+  "score_spread",
+  "members_gained_7d",
 ] as const;
 export const ANIME_TOP_FILTERS = ["airing", "upcoming", "bypopularity", "favorite"] as const;
 export const MANGA_TOP_FILTERS = ["publishing", "upcoming", "bypopularity", "favorite"] as const;
 export const SEASON_NAMES = ["winter", "spring", "summer", "fall"] as const;
-export const SEASON_ORDER_BY = ["score", "members", "start_date"] as const;
+// Tenrai 1.0.44 takes the full anime sort list on /seasons/*, not just the original three.
+export const SEASON_ORDER_BY = [
+  "score",
+  "members",
+  "start_date",
+  "mal_id",
+  "episodes",
+  "favorites",
+  "end_date",
+  "scored_by",
+  "title",
+  "title_english",
+  "title_japanese",
+  "rank",
+  "popularity",
+  "added",
+  "score_change_30d",
+  "score_spread",
+  "members_gained_7d",
+] as const;
 export const SCHEDULE_DAYS = [
   "monday",
   "tuesday",
@@ -77,6 +107,8 @@ export const SCHEDULE_DAYS = [
   "sunday",
   "unknown",
   "other",
+  "today",
+  "tomorrow",
 ] as const;
 export const REVIEW_SORTS = ["newest", "oldest", "most_helpful"] as const;
 // Tenrai's generic include/exclude/only flag, spelled the same way on every endpoint that has
@@ -85,11 +117,47 @@ export const REVIEW_SORTS = ["newest", "oldest", "most_helpful"] as const;
 // overlap today, so a single constant is correct here.
 export const TRI_STATES = ["true", "false", "only"] as const;
 export const REVIEW_SENTIMENTS = ["recommended", "mixed_feelings", "not_recommended"] as const;
-export const CHARACTER_ORDER_BY = ["mal_id", "name", "favorites"] as const;
-export const PERSON_ORDER_BY = ["mal_id", "name", "birthday", "favorites"] as const;
-export const PRODUCER_ORDER_BY = ["mal_id", "count", "favorites", "established"] as const;
+export const CHARACTER_ORDER_BY = [
+  "mal_id",
+  "name",
+  "name_kanji",
+  "favorites",
+  "appearances",
+  "anime_appearances",
+  "manga_appearances",
+  "main_roles",
+  "supporting_roles",
+  "voice_languages",
+  "voice_actors",
+] as const;
+export const PERSON_ORDER_BY = [
+  "mal_id",
+  "name",
+  "birthday",
+  "favorites",
+  "anime_credits",
+  "voice_roles",
+  "manga_credits",
+  "debut",
+  "last_credit",
+] as const;
+export const PRODUCER_ORDER_BY = [
+  "mal_id",
+  "name",
+  "count",
+  "favorites",
+  "established",
+  "debut",
+  "last_credit",
+] as const;
 export const MAGAZINE_ORDER_BY = ["mal_id", "name", "count"] as const;
-export const STACK_ORDER_BY = ["created_at", "restack_count"] as const;
+export const STACK_ORDER_BY = [
+  "created_at",
+  "restack_count",
+  "entry_count",
+  "title",
+  "mal_id",
+] as const;
 export const STACK_TYPES = ["anime", "manga"] as const;
 export const GENRE_FILTERS = ["genres", "explicit_genres", "themes", "demographics"] as const;
 

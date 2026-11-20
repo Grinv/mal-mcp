@@ -78,11 +78,12 @@ test("getAnimeRecommendations/getMangaRecommendations forward sfw/sfw_strict", a
   assert.match(mock.calls[1]!.url, /manga\/2\/recommendations\?.*sfw=true/);
 });
 
-test("getAnimeNews forwards sfw/sfw_strict alongside page", async (t) => {
+test("getAnimeNews forwards limit and sfw/sfw_strict alongside page", async (t) => {
   const mock = mockFetch(() => jsonResponse({ data: [] }));
   installFetch(t, mock);
-  await tenrai().getAnimeNews(1, 2, true, true);
+  await tenrai().getAnimeNews(1, { limit: 50, page: 2, sfw: true, sfwStrict: true });
   const url = mock.calls[0]!.url;
+  assert.match(url, /limit=50/);
   assert.match(url, /page=2/);
   assert.match(url, /sfw=true/);
   assert.match(url, /sfw-strict=true/);
@@ -91,7 +92,7 @@ test("getAnimeNews forwards sfw/sfw_strict alongside page", async (t) => {
 test("getMangaNews hits /manga/{id}/news, not the anime path", async (t) => {
   const mock = mockFetch(() => jsonResponse({ data: [] }));
   installFetch(t, mock);
-  await tenrai().getMangaNews(3, 2, true, true);
+  await tenrai().getMangaNews(3, { page: 2, sfw: true, sfwStrict: true });
   const url = mock.calls[0]!.url;
   assert.match(url, /\/manga\/3\/news\?/);
   assert.match(url, /page=2/);
@@ -422,4 +423,19 @@ test("interest-stack lists send challenges=false when omitted, and leave officia
   // Every challenge stack is official, so official=false here would always come back empty.
   assert.equal(manga!.get("challenges"), "only");
   assert.equal(manga!.get("official"), null);
+});
+
+test("getAnimeEpisodes forwards the filler/recap flags as Tenrai's true/false strings", async (t) => {
+  const mock = mockFetch(() => jsonResponse({ data: [] }));
+  installFetch(t, mock);
+  await tenrai().getAnimeEpisodes(21, { page: 2, filler: false, recap: true });
+  const url = mock.calls[0]!.url;
+  for (const p of ["page=2", "filler=false", "recap=true"]) assert.match(url, new RegExp(p));
+});
+
+test("getTopAnime sends year as a comma-joined list", async (t) => {
+  const mock = mockFetch(() => jsonResponse({ data: [] }));
+  installFetch(t, mock);
+  await tenrai().getTopAnime({ year: [2023, 2024] });
+  assert.match(mock.calls[0]!.url, /year=2023%2C2024/);
 });

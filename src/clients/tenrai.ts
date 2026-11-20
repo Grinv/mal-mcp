@@ -148,6 +148,14 @@ function officialSearchable(q: string | undefined): boolean {
   return q !== undefined && q.length >= 3;
 }
 
+/** get_anime_news/get_manga_news query. */
+interface EntityNewsParams {
+  limit?: number;
+  page?: number;
+  sfw?: boolean;
+  sfwStrict?: boolean;
+}
+
 export class TenraiClient {
   readonly #http: HttpClient;
   readonly #cache: TtlCache<Record<string, unknown>>;
@@ -240,7 +248,13 @@ export class TenraiClient {
     const primary = () =>
       this.#list<RawAnime>(
         "anime",
-        { ...p, type: csv(p.type), rating: csv(p.rating), ...sfwStrictQuery(p.sfw_strict) },
+        {
+          ...p,
+          type: csv(p.type),
+          rating: csv(p.rating),
+          year: p.year?.join(","),
+          ...sfwStrictQuery(p.sfw_strict),
+        },
         (a) => summarizeAnime(a),
       );
     // An unsearchable q calls the primary directly, not withFallback(undefined): with no fallback
@@ -264,7 +278,7 @@ export class TenraiClient {
     const primary = () =>
       this.#list<RawManga>(
         "manga",
-        { ...p, type: csv(p.type), ...sfwStrictQuery(p.sfw_strict) },
+        { ...p, type: csv(p.type), year: p.year?.join(","), ...sfwStrictQuery(p.sfw_strict) },
         (m) => summarizeManga(m),
       );
     if (!officialSearchable(p.q)) return primary();
@@ -440,9 +454,12 @@ export class TenraiClient {
 
   // Not cached: the response is paginated, and the cache key here would not
   // include `page`, so caching would return the wrong page on later calls.
-  async getAnimeEpisodes(id: number, page?: number): Promise<Record<string, unknown>> {
+  async getAnimeEpisodes(
+    id: number,
+    p: { page?: number; filler?: boolean; recap?: boolean } = {},
+  ): Promise<Record<string, unknown>> {
     const res = await this.#http.getJson<ListResponse<RawEpisode>>(`anime/${id}/episodes`, {
-      query: { page },
+      query: p,
     });
     if (!Array.isArray(res.data)) throw missingDataError(`anime/${id}/episodes`);
     return summarizeEpisodes(res.data, res.pagination);
@@ -494,7 +511,13 @@ export class TenraiClient {
       () =>
         this.#list<RawAnime>(
           "top/anime",
-          { ...p, type: csv(p.type), rating: csv(p.rating), ...sfwStrictQuery(p.sfw_strict) },
+          {
+            ...p,
+            type: csv(p.type),
+            rating: csv(p.rating),
+            year: p.year?.join(","),
+            ...sfwStrictQuery(p.sfw_strict),
+          },
           (a) => summarizeAnime(a),
         ),
       () =>
@@ -516,7 +539,7 @@ export class TenraiClient {
       () =>
         this.#list<RawManga>(
           "top/manga",
-          { ...p, type: csv(p.type), ...sfwStrictQuery(p.sfw_strict) },
+          { ...p, type: csv(p.type), year: p.year?.join(","), ...sfwStrictQuery(p.sfw_strict) },
           (m) => summarizeManga(m),
         ),
       () =>
@@ -715,34 +738,22 @@ export class TenraiClient {
     return summarizePerson(res.data, true);
   }
 
-  async getAnimeNews(
-    id: number,
-    page?: number,
-    sfw?: boolean,
-    sfwStrict?: boolean,
-  ): Promise<Record<string, unknown>> {
-    return this.#news("anime", id, page, sfw, sfwStrict);
+  async getAnimeNews(id: number, p: EntityNewsParams = {}): Promise<Record<string, unknown>> {
+    return this.#news("anime", id, p);
   }
 
-  async getMangaNews(
-    id: number,
-    page?: number,
-    sfw?: boolean,
-    sfwStrict?: boolean,
-  ): Promise<Record<string, unknown>> {
-    return this.#news("manga", id, page, sfw, sfwStrict);
+  async getMangaNews(id: number, p: EntityNewsParams = {}): Promise<Record<string, unknown>> {
+    return this.#news("manga", id, p);
   }
 
   #news(
     kind: "anime" | "manga",
     id: number,
-    page?: number,
-    sfw?: boolean,
-    sfwStrict?: boolean,
+    p: EntityNewsParams,
   ): Promise<Record<string, unknown>> {
     return this.#list<RawNewsItem>(
       `${kind}/${id}/news`,
-      { page, sfw, ...sfwStrictQuery(sfwStrict) },
+      { limit: p.limit, page: p.page, sfw: p.sfw, ...sfwStrictQuery(p.sfwStrict) },
       summarizeNewsItem,
     );
   }
