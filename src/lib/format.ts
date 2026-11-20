@@ -62,7 +62,7 @@ interface NamedRef {
 // A related-entry ref carries one extra field over NamedRef: the specific media type of the
 // related work ("Light Novel", "TV", "Movie"), which `type` alone ("anime"/"manga") doesn't say.
 interface RelationRef extends NamedRef {
-  media_type?: string;
+  media_type?: string | null;
 }
 
 /** Related entries, keeping the ids and types a caller needs to actually follow the relation.
@@ -534,8 +534,8 @@ export interface RawReview {
   user?: { username?: string };
   score?: number;
   tags?: string[];
-  date?: string;
-  review?: string;
+  date?: string | null;
+  review?: string | null;
   url?: string;
   is_spoiler?: boolean;
   is_preliminary?: boolean;
@@ -974,7 +974,7 @@ export interface RawNewsItem {
   mal_id?: number;
   url?: string;
   title?: string;
-  date?: string;
+  date?: string | null;
   author_username?: string;
   comments?: number;
   excerpt?: string;
