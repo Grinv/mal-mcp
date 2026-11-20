@@ -3,12 +3,14 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { connectServer } from "./helpers.ts";
+import { renderManifestPrompts } from "../../scripts/sync-manifest.ts";
 
 const repoRoot = join(import.meta.dirname, "..", "..");
 const manifest = JSON.parse(readFileSync(join(repoRoot, "manifest.json"), "utf8")) as {
   manifest_version: string;
   compatibility?: { runtimes?: { node?: string } };
   tools: { name: string }[];
+  prompts: { name: string; description: string; arguments: string[]; text: string }[];
 };
 
 // Schema versions shipped by the installed @anthropic-ai/mcpb (freshness guard:
@@ -45,4 +47,20 @@ test("manifest.json's tools list matches every tool the server actually register
   const registered = tools.map((tool) => tool.name).sort();
   const listed = manifest.tools.map((tool) => tool.name).sort();
   assert.deepEqual(listed, registered);
+});
+
+// manifest.json's prompts are generated from the server's own registration and
+// render (scripts/sync-manifest.ts); this fails when src/prompts.ts changes
+// without regenerating them.
+test("manifest.json's prompts are the server's own, regenerated", async () => {
+  const rendered = await renderManifestPrompts();
+  assert.deepEqual(manifest.prompts.map((p) => p.name).sort(), [...rendered.keys()].sort());
+  for (const [name, entry] of rendered) {
+    const { description, arguments: args, text } = manifest.prompts.find((p) => p.name === name)!;
+    assert.deepEqual(
+      { description, arguments: args, text },
+      entry,
+      `${name} in manifest.json is stale — run \`npm run sync:manifest\``,
+    );
+  }
 });

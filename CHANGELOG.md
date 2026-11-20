@@ -11,6 +11,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Install with no runtime dependencies: `@modelcontextprotocol/server` and `zod` are bundled into `dist/index.js`, so `npx` fetches only the package itself.
 - Build with tsdown instead of tsup.
 - Bump `@modelcontextprotocol/server` to 2.4.0.
+- List the three prompts in the `.mcpb` manifest, generated from the server's own text, so a host shows them before the server starts.
 - Accept `score` up to 10 in `search_anime`/`search_manga` (was 9.99), matching Tenrai's current limit.
 - `hidden_gems` asks Tenrai for highly-rated, little-known titles directly instead of sifting the all-time top 25.
 - `recommend_similar` fetches the picks' scores and genres in one `search_anime` call instead of one `get_anime` per pick.

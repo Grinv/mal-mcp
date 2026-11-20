@@ -61,6 +61,8 @@ src/
   __tests__/      # node:test (*.test.ts) + helpers.ts
 scripts/          # dev tooling, .ts run directly by node (typechecked with src/):
                   # run-tests.ts, check-api.ts, sync-version.ts,
+                  # sync-manifest.ts (manifest.json prompts from the server's own
+                  # render; `npm run sync:manifest`),
                   # preversion-check.ts (npm version gate — see .agents/skills/release/SKILL.md),
                   # check-changelog-coverage.ts (see docs-consistency-check skill),
                   # check-chainable-optional-fields.ts (see tool-description-check skill),

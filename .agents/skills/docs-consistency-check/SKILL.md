@@ -18,6 +18,11 @@ Check every one of these, not just a sample:
   `.describe()`/`description` text in `src/tools/*.ts` — don't "fix" them to
   match verbatim, that's not a bug. Do re-read them for accuracy if a tool's
   _behavior_ changed in a way the short summary now misrepresents.
+- `manifest.json`'s prompts (description, arguments, text) are generated
+  from the server's own registration and render (`npm run sync:manifest`;
+  `manifest.test.ts` fails when stale) — regenerate, never hand-edit them.
+  They declare only the required arguments: mcpb's static text can only
+  substitute `${arguments.KEY}`, so optional ones show their defaults there.
 - Tool `description`/field `.describe()` text in `src/tools/*.ts` itself:
   does it still match the actual `inputSchema`/`outputSchema` and the real
   behavior? Cross-check new/edited descriptions against the
