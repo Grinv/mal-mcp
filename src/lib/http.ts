@@ -2,7 +2,7 @@
 // with exponential backoff (honoring Retry-After), a default User-Agent, and
 // uniform mapping of failures to ApiError.
 import { ApiError, classifyStatus } from "./errors.ts";
-import { callSignal, cancelledError, raceAbort } from "./cancel.ts";
+import { callSignal, cancelledError, delay, raceAbort } from "./cancel.ts";
 import type { Logger } from "./logger.ts";
 import { USER_AGENT } from "../version.ts";
 
@@ -24,7 +24,6 @@ export interface HttpClientOptions {
   defaultHeaders?: Record<string, string>;
   timeoutMs?: number;
   retries?: number;
-  /** Called before each request; lets callers throttle (rate limiting). */
   /** Gate before each attempt (e.g. a rate limiter); `signal` aborts the wait. */
   beforeRequest?: (signal?: AbortSignal) => Promise<void>;
 }
@@ -67,7 +66,7 @@ export class HttpClient {
         this.#opts.logger.debug(
           `retrying ${url} after ${backoff}ms (attempt ${attempt + 1}/${retries}, ${apiErr.code})`,
         );
-        await raceAbort(delay(backoff), signal);
+        await raceAbort(delay(backoff, signal), signal);
         attempt += 1;
       }
     }
@@ -232,8 +231,4 @@ function parseRetryAfter(header: string | null): number | undefined {
 
 function ensureTrailingSlash(s: string): string {
   return s.endsWith("/") ? s : s + "/";
-}
-
-function delay(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }

@@ -6,6 +6,7 @@
 // keeps search_anime/search_manga/get_top_anime/get_top_manga/get_seasonal_anime/
 // get_upcoming_season returning a consistent shape regardless of which upstream
 // actually answered.
+import { parseUpstream } from "./errors.ts";
 import type { z } from "zod";
 import {
   names,
@@ -306,7 +307,8 @@ export function summarizeOfficialAnimeDetailed(
   n: OfficialAnimeNode,
 ): z.infer<typeof animeDetailSchema> {
   const base = summarizeOfficialAnime(n);
-  return animeDetailSchema.parse(
+  return parseUpstream(
+    animeDetailSchema,
     clean({
       ...base,
       synopsis: trimSynopsis(n.synopsis, true),
@@ -370,7 +372,7 @@ export function summarizeOfficialRecommendations(
   kind: "anime" | "manga",
   edges: OfficialRecommendationEdge[],
 ): z.infer<typeof recommendationsSchema> {
-  return recommendationsSchema.parse({
+  return parseUpstream(recommendationsSchema, {
     recommendations: mapLenient(edges, recommendationEntrySchema, (e) => ({
       mal_id: e.node?.id,
       title: e.node?.title,
@@ -406,7 +408,8 @@ export function summarizeOfficialAnimeStatistics(
 ): z.infer<typeof statisticsSchema> {
   const toNumber = (v: string | undefined): number | undefined =>
     v === undefined ? undefined : Number(v);
-  return statisticsSchema.parse(
+  return parseUpstream(
+    statisticsSchema,
     clean({
       watching: toNumber(s?.status?.watching),
       completed: toNumber(s?.status?.completed),
@@ -472,7 +475,8 @@ export function summarizeOfficialMangaDetailed(
   n: OfficialMangaNode,
 ): z.infer<typeof mangaDetailSchema> {
   const base = summarizeOfficialManga(n);
-  return mangaDetailSchema.parse(
+  return parseUpstream(
+    mangaDetailSchema,
     clean({
       ...base,
       synopsis: trimSynopsis(n.synopsis, true),

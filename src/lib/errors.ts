@@ -88,28 +88,29 @@ export class ApiError extends Error {
 }
 
 /**
- * `err` as a classified upstream failure, or undefined for a bug in this server. A ZodError is a
- * shaper's schema rejecting what it built from an upstream response (e.g. Tenrai changed a
- * field's type): every schema.parse() a tool call reaches checks upstream-derived data, so it is
- * the upstream answering with something unusable — bad_response, an outage that the fallback or
- * a cached copy can cover.
+ * Validate data built from an upstream response against `schema`; a mismatch (e.g. Tenrai changed
+ * a field's type) is the upstream answering with something unusable — bad_response, an outage
+ * that the fallback or a cached copy can cover — not a bug in this server. Use it only where the
+ * data comes from upstream (the format*.ts shapers, MalClient's responses); a schema check on data
+ * this server builds itself stays a plain .parse(), whose failure is an internal error.
  */
-export function asApiError(err: unknown): ApiError | undefined {
-  if (err instanceof ApiError) return err;
-  if (err instanceof z.ZodError) {
-    return new ApiError({
+export function parseUpstream<T>(schema: z.ZodType<T>, data: unknown, context?: string): T {
+  const result = schema.safeParse(data);
+  if (!result.success) {
+    throw new ApiError({
       code: "bad_response",
-      message: `Unexpected data shape: ${err.message}`,
-      cause: err,
+      message:
+        `Unexpected response shape${context ? ` for ${context}` : ""}: ` +
+        result.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; "),
+      cause: result.error,
     });
   }
-  return undefined;
+  return result.data;
 }
 
 /** Whether `err` means the upstream couldn't answer (see KIND). */
-export function isOutage(err: unknown): boolean {
-  const api = asApiError(err);
-  return api !== undefined && KIND[api.code].outage;
+export function isOutage(err: unknown): err is ApiError {
+  return err instanceof ApiError && KIND[err.code].outage;
 }
 
 /** A failure this server detects itself while a tool runs, with the sentence the agent reads. */

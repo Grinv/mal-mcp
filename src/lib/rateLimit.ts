@@ -9,6 +9,8 @@
 // time and the window bookkeeping stays consistent. In-flight network time still
 // overlaps because acquire() resolves before the request itself runs.
 
+import { delay } from "./cancel.ts";
+
 export interface RateRule {
   /** Max granted acquisitions allowed within any `windowMs` span. */
   limit: number;
@@ -77,17 +79,4 @@ export class RateLimiter {
     while (stale < this.#history.length && this.#history[stale]! <= cutoff) stale += 1;
     if (stale > 0) this.#history.splice(0, stale);
   }
-}
-
-/** Waits `ms`, or less if `signal` aborts first (resolving, not rejecting: acquire() checks). */
-function delay(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve) => {
-    const timer = setTimeout(done, ms);
-    signal?.addEventListener("abort", done, { once: true });
-    function done(): void {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", done);
-      resolve();
-    }
-  });
 }

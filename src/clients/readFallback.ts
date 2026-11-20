@@ -5,7 +5,7 @@
 // itself a beta service (per its own docs) that can have its own outages independent of MAL's —
 // this fallback tier is defense-in-depth against that, not against any one upstream's specific
 // failure mode.
-import { ApiError, asApiError, isOutage } from "../lib/errors.ts";
+import { ApiError, isOutage } from "../lib/errors.ts";
 import type { Logger } from "../lib/logger.ts";
 import { note } from "../lib/notes.ts";
 
@@ -79,8 +79,8 @@ export async function withFallback(
   try {
     return await primary();
   } catch (err) {
-    const upstream = asApiError(err);
-    if (!upstream || !isOutage(upstream)) throw err;
+    if (!isOutage(err)) throw err;
+    const upstream = err;
     if (!fallback?.hasClientId()) {
       // No fallback available for this outage — attach the fact; result.ts owns the sentence.
       throw new ApiError({
@@ -99,6 +99,8 @@ export async function withFallback(
       note({ fallback: true });
       return result;
     } catch (fallbackErr) {
+      // The caller cancelled while the fallback ran: that is the outcome, not a second outage.
+      if (fallbackErr instanceof ApiError && fallbackErr.code === "cancelled") throw fallbackErr;
       // The fallback's own error must never be the one the agent sees: it describes a backend the
       // caller never asked for, and its code misdirects. A 401 from a revoked Client ID reads as
       // "run login_mal" on a read tool that needs no token; a 404 reads as "no such entry" for an

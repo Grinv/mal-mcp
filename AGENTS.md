@@ -67,6 +67,8 @@ scripts/          # dev tooling, .ts run directly by node (typechecked with src/
                   # check-changelog-coverage.ts (see docs-consistency-check skill),
                   # check-chainable-optional-fields.ts (see tool-description-check skill),
                   # check-spec.ts (Raw types and every read tool vs the Tenrai spec),
+                  # decode-stack.ts (maps a user's logged stack to source lines — see
+                  # "Reading a reported stack"),
                   # audit-bundle.ts (npm audit of the bundled packages; CI)
 .agents/skills/   # reusable agent workflows for this repo (e.g. live-audit/) —
                   # plain Markdown with a YAML frontmatter name/description,
@@ -234,6 +236,23 @@ npm run check:spec     # Tenrai shapers vs notes/tenrai-openapi-spec.json (run a
   scripts (use the Node helper scripts).
 - **Commits:** author/committer `Grinv <4070730+Grinv@users.noreply.github.com>`;
   do **not** add a `Co-Authored-By` trailer.
+
+## Reading a reported stack
+
+An internal error is logged (stderr) with its stack, from a minified bundle
+whose frames read `dist/index.js:<line>:<col>`. The build is reproducible and
+`--sourcemap` doesn't move the code (checked: two builds give the same
+sha256, and the sourcemap build differs only by its trailing comment), so map
+it back from the release tag the user ran:
+
+```sh
+git checkout vX.Y.Z && npm ci && npx tsdown --sourcemap
+node scripts/decode-stack.ts dist/index.js.map < stderr.log
+```
+
+No sourcemap ships: the `.mcpb` excludes it anyway, and it would double the
+npm tarball. This holds because `release.yml` builds and publishes from the
+tag in CI (`npm ci`, `npm run build`), not from a local tree.
 
 ## Testing the live/published server
 

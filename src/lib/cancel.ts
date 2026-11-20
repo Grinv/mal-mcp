@@ -12,6 +12,20 @@ export function cancelledError(): ApiError {
   return new ApiError({ code: "cancelled", message: "Request cancelled by the caller" });
 }
 
+/** Waits `ms`, or less if `signal` aborts first (resolving either way — callers that must
+ *  reject on abort race it with raceAbort); the timer is cleared on abort, not left running. */
+export function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(done, ms);
+    signal?.addEventListener("abort", done, { once: true });
+    function done(): void {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", done);
+      resolve();
+    }
+  });
+}
+
 /** Settles with `promise`, or rejects as cancelled as soon as `signal` aborts. It doesn't stop
  *  `promise`'s work, only this caller's wait — for work other callers share (TtlCache's deduped
  *  fetch), stopping it would cancel it for them too. */

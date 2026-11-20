@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { z } from "zod";
 import {
   ApiError,
-  asApiError,
+  parseUpstream,
   classifyStatus,
   isOutage,
   redact,
@@ -80,15 +80,19 @@ test("ApiError carries an optional hint that defaults to undefined", () => {
 });
 
 // A shaper's schema rejecting upstream data (Tenrai changed a field's type) is the upstream
-// answering unusably, so the fallback and a cached copy may cover it; a plain Error stays a bug.
-test("asApiError lifts a ZodError to bad_response and leaves other errors alone", () => {
-  const zodErr = z.strictObject({ score: z.number() }).safeParse({ score: "8.75" }).error!;
-  const lifted = asApiError(zodErr);
-  assert.equal(lifted?.code, "bad_response");
-  assert.equal(lifted?.cause, zodErr);
-  assert.equal(isOutage(zodErr), true);
-  const api = new ApiError({ code: "not_found", message: "x" });
-  assert.equal(asApiError(api), api);
-  assert.equal(asApiError(new Error("bug")), undefined);
+// answering unusably — bad_response, an outage the fallback and a cached copy may cover. A plain
+// .parse() on data this server builds itself stays a ZodError, so its bug reports as internal.
+test("parseUpstream turns a schema mismatch into bad_response, naming the field", () => {
+  const schema = z.strictObject({ score: z.number() });
+  assert.deepEqual(parseUpstream(schema, { score: 8.75 }), { score: 8.75 });
+  assert.throws(
+    () => parseUpstream(schema, { score: "8.75" }, "get_anime"),
+    (err: unknown) =>
+      err instanceof ApiError &&
+      err.code === "bad_response" &&
+      isOutage(err) &&
+      /for get_anime: score:/.test(err.message),
+  );
+  assert.equal(isOutage(new z.ZodError([])), false);
   assert.equal(isOutage(new Error("bug")), false);
 });

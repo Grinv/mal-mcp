@@ -7,7 +7,7 @@ import {
   nextSeason,
   type ReadFallback,
 } from "../clients/readFallback.ts";
-import { ApiError } from "../lib/errors.ts";
+import { ApiError, parseUpstream } from "../lib/errors.ts";
 import { callNotes, type CallNotes } from "../lib/notes.ts";
 import type { Logger } from "../lib/logger.ts";
 
@@ -276,8 +276,27 @@ test("withFallback falls back when Tenrai's data fails its shaper's schema", asy
     fakeLogger(),
     fakeFallback(),
     "anime details",
-    async () => z.strictObject({ score: z.number() }).parse({ score: "8.75" }),
+    async () => parseUpstream(z.strictObject({ score: z.number() }), { score: "8.75" }),
     async () => ({ results: ["official"] }),
   );
   assert.deepEqual(out, { results: ["official"] });
+});
+
+// A cancel during the fallback is the outcome, not a second outage: rethrowing the Tenrai outage
+// would let the stale cache answer a call nobody is waiting for, and log a false double failure.
+test("withFallback rethrows a cancellation from the fallback as is", async () => {
+  await assert.rejects(
+    withFallback(
+      fakeLogger(),
+      fakeFallback(),
+      "anime details",
+      async () => {
+        throw new ApiError({ code: "server_error", status: 503, message: "503" });
+      },
+      async () => {
+        throw new ApiError({ code: "cancelled", message: "cancelled" });
+      },
+    ),
+    (err: unknown) => err instanceof ApiError && err.code === "cancelled" && err.hint === undefined,
+  );
 });

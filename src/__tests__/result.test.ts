@@ -146,3 +146,13 @@ test("docs/errors.md has a section for exactly every problem type", () => {
   const sections = [...doc.matchAll(/^## (\S+)$/gm)].map((m) => m[1]);
   assert.deepEqual(sections.sort(), [...PROBLEM_CODES].sort());
 });
+
+// The general unauthorized advice suggests the very refresh-token setup that just failed.
+test("a rejected refresh token's hint replaces the general unauthorized advice", () => {
+  const p = toProblem(
+    new ApiError({ code: "unauthorized", message: "x", hint: "refresh_token_rejected" }),
+    silentLogger(),
+  );
+  assert.doesNotMatch(p.detail, /MAL_REFRESH_TOKEN/);
+  assert.match(p.detail, /refresh token has expired or been revoked.*run login_mal/);
+});

@@ -4,7 +4,7 @@
 // delegated to MalAuthManager (malAuth.ts) — this class owns only the
 // personal-list CRUD calls and their request/response shaping.
 import { z } from "zod";
-import { ApiError } from "../lib/errors.ts";
+import { parseUpstream } from "../lib/errors.ts";
 import { TokenStore } from "../lib/tokenStore.ts";
 import { malApiHttpClient, formBody } from "./httpClients.ts";
 import { MalAuthManager } from "./malAuth.ts";
@@ -258,21 +258,6 @@ export const ListStatusUpdateResponseSchema = z.looseObject({
   // Same 0-10 whole-number scale as mylist.ts's own `score` input field.
   score: z.int().min(0).max(10).optional(),
 });
-
-/** Validate an upstream JSON response against `schema`; a mismatch becomes an actionable
- *  ApiError instead of silently forwarding a malformed shape to the agent. */
-function parseUpstream<T>(schema: z.ZodType<T>, data: unknown, context: string): T {
-  const result = schema.safeParse(data);
-  if (!result.success) {
-    throw new ApiError({
-      code: "bad_response",
-      message:
-        `MyAnimeList returned an unexpected response shape for ${context}: ` +
-        result.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; "),
-    });
-  }
-  return result.data;
-}
 
 // A list entry with no resolvable mal_id (e.g. an orphaned entry pointing at a removed/merged
 // MAL title — a real, if rare, MAL data quirk) is dropped rather than failing the whole page —

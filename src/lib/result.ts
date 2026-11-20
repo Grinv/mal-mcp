@@ -2,7 +2,7 @@
 // failures become { isError: true } results (never thrown) so the agent
 // receives an actionable message instead of a protocol error.
 import { inspect } from "node:util";
-import { asApiError, redact, ToolError, type ApiErrorCode, type ApiErrorHint } from "./errors.ts";
+import { ApiError, redact, ToolError, type ApiErrorCode, type ApiErrorHint } from "./errors.ts";
 import type { Logger } from "./logger.ts";
 import { hasNotes, type CallNotes } from "./notes.ts";
 import { META_PREFIX, REPO_URL } from "../version.ts";
@@ -104,7 +104,7 @@ type ProblemCode = ApiErrorCode | "internal" | "not_configured" | "invalid_argum
 // can't disagree.
 const PROBLEMS: Record<ProblemCode, { title: string; advice?: string }> = {
   unauthorized: {
-    title: "MyAnimeList rejected the access token",
+    title: "MyAnimeList rejected the authorization",
     advice:
       "It may be missing or expired. Run the login_mal tool to (re)authorize, or set " +
       "MAL_CLIENT_ID + MAL_REFRESH_TOKEN to enable automatic token refresh. See docs/auth.md.",
@@ -151,6 +151,9 @@ const HINT_TEXT: Record<ApiErrorHint, string> = {
     "automatically: run login_mal.",
   no_login_in_progress: "No login is in progress: run login_mal first.",
 };
+// Hints that make their code's general advice wrong for this occurrence: a rejected refresh token
+// is exactly the automatic-refresh setup that advice suggests.
+const HINT_REPLACES_ADVICE = new Set<ApiErrorHint>(["refresh_token_rejected"]);
 
 /**
  * The one place a failure becomes tool-facing text. An ApiError is described
@@ -161,8 +164,8 @@ const HINT_TEXT: Record<ApiErrorHint, string> = {
  */
 export function toProblem(err: unknown, logger: Logger): Problem {
   if (err instanceof ToolError) return ownProblem(err.code, err.message);
-  const api = asApiError(err);
-  if (api) {
+  if (err instanceof ApiError) {
+    const api = err;
     const { title, advice } = PROBLEMS[api.code];
     // Nothing else carries these failures' diagnostics (e.g. which field of a MAL response
     // failed its schema) now that `message` stays out of the text.
@@ -175,7 +178,7 @@ export function toProblem(err: unknown, logger: Logger): Problem {
       title,
       detail: [
         `${title}${status}.`,
-        advice,
+        api.hint && HINT_REPLACES_ADVICE.has(api.hint) ? undefined : advice,
         api.retryable ? RETRY : undefined,
         api.upstreamReason ? `The upstream said: "${redact(api.upstreamReason)}"` : undefined,
         api.hint ? HINT_TEXT[api.hint] : undefined,

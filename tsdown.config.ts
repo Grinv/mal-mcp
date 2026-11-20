@@ -22,8 +22,11 @@ export default defineConfig({
     // new transitive dep after an SDK bump), so it gets a supply-chain look.
     onlyBundle: bundledDeps,
   },
-  // Minify to shrink the shipped bundle (npm + .mcpb). We log err.message, not
-  // raw stack traces, so readability of our diagnostics is unaffected.
+  // Minify to shrink the shipped bundle (npm + .mcpb). An internal error's logged
+  // stack still resolves to source: the build is reproducible and a sourcemap
+  // only appends a comment, so rebuilding the release tag with `--sourcemap`
+  // maps its positions back (scripts/decode-stack.ts; AGENTS.md, "Reading a
+  // reported stack").
   minify: true,
   banner: { js: "#!/usr/bin/env node" },
   // Keep dist/index.js (not .mjs) so manifest entry_point and bin resolve.
