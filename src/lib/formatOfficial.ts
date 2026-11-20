@@ -397,15 +397,15 @@ export type OfficialAnimeStatistics = z.output<typeof officialAnimeStatisticsSch
 export const ANIME_STATISTICS_FALLBACK_GAPS = ["scores"] as const;
 
 export function summarizeOfficialAnimeStatistics(
-  s: OfficialAnimeStatistics | undefined,
+  s: OfficialAnimeStatistics,
 ): Out<typeof statisticsSchema> {
   return {
-    watching: s?.status?.watching,
-    completed: s?.status?.completed,
-    on_hold: s?.status?.on_hold,
-    dropped: s?.status?.dropped,
-    plan_to_watch: s?.status?.plan_to_watch,
-    total: s?.num_list_users,
+    watching: s.status?.watching,
+    completed: s.status?.completed,
+    on_hold: s.status?.on_hold,
+    dropped: s.status?.dropped,
+    plan_to_watch: s.status?.plan_to_watch,
+    total: s.num_list_users,
   };
 }
 

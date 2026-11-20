@@ -183,8 +183,21 @@ npm run check:spec     # Tenrai shapers vs notes/tenrai-openapi-spec.json (run a
   is: an input schema rejecting a body is the upstream's `bad_response` (an
   outage: the fallback or a cached copy may cover it); a result failing its
   outputSchema in `registerTools()`'s runtime check is ours, `internal`.
-  Leave a field `undefined` to omit it (`jsonResult()` sends the wire form) —
-  `nonEmpty()` for a list that should vanish when empty.
+  Three rules the code review rounds kept finding broken:
+  - `opt()` only for a field the upstream really omits. A field it always
+    sends — a list's `data`, a field requested via MAL's `fields=` — is
+    required: its absence is an unreadable response (`bad_response`), never
+    "empty" (`?? []` there turns an error envelope into "the user has no
+    list").
+  - Act on an upstream's verdict by its explicit code, not a proxy. "The
+    refresh token is dead" is OAuth's `error: "invalid_grant"`
+    (`ApiError.upstreamError`), not "a 400/401" (`invalid_client` is a wrong
+    `MAL_CLIENT_ID`) and not "not retryable" (`bad_response` isn't either).
+  - Anything noted while parsing is scoped to what it describes: a dropped
+    list element's nested drops don't count (`lenientArray` parses each
+    element in its own notes record).
+    Leave a field `undefined` to omit it (`jsonResult()` sends the wire form) —
+    `nonEmpty()` for a list that should vanish when empty.
 - Schemas in `format.schemas.ts` are `z.strictObject()` (they describe shaped/
   summarized output — an unexpected field means the shaper and schema have
   drifted) and pure shape: no `.catch()`/`.transform()`, since degrading

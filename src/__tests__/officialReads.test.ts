@@ -436,3 +436,16 @@ test("official reads throw without a configured client id", async () => {
   await assert.rejects(() => client.animeStatisticsOfficial(1), /MAL_CLIENT_ID/);
   assert.equal(client.hasClientId(), false);
 });
+
+// MAL always returns a field it was asked for (an entry with no recommendations comes back
+// `recommendations: []`, checked live), so a 200 without it is unreadable, not empty.
+test("a response missing the requested recommendations/statistics is bad_response, not empty", async (t) => {
+  installFetch(
+    t,
+    mockFetch(() => jsonResponse({ id: 1 })),
+  );
+  const client = new OfficialReadsClient(loadConfig({ MAL_CLIENT_ID: "cid" }), silentLogger());
+  const isBadResponse = (err: unknown) => (err as { code?: string }).code === "bad_response";
+  await assert.rejects(() => client.animeRecommendationsOfficial(1), isBadResponse);
+  await assert.rejects(() => client.animeStatisticsOfficial(1), isBadResponse);
+});

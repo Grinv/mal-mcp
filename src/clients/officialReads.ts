@@ -122,10 +122,13 @@ type PageSchema = z.ZodType<{
 }>;
 const ANIME_PAGE = pageOf(officialAnimeNodeSchema);
 const MANGA_PAGE = pageOf(officialMangaNodeSchema);
+// Required, not opt(): MAL always returns a field it was asked for in `fields=` — an entry with
+// no recommendations comes back `recommendations: []` (checked live) — so a 200 without it is
+// a response we can't read (bad_response), not "no recommendations" or "no statistics".
 const RECOMMENDATIONS = z.looseObject({
-  recommendations: opt(lenientArray(officialRecommendationEdgeSchema)),
+  recommendations: lenientArray(officialRecommendationEdgeSchema),
 });
-const STATISTICS = z.looseObject({ statistics: opt(officialAnimeStatisticsSchema) });
+const STATISTICS = z.looseObject({ statistics: officialAnimeStatisticsSchema });
 
 // MAL's own age-rating field: "white" = safe, "gray"/"black" = suggestive/explicit. Fail closed
 // (exclude unless explicitly "white") — this filter's only job is honoring an explicit
@@ -252,7 +255,7 @@ export class OfficialReadsClient {
       query: { fields: "recommendations" },
       schema: RECOMMENDATIONS,
     });
-    return summarizeOfficialRecommendations(kind, res.recommendations ?? []);
+    return summarizeOfficialRecommendations(kind, res.recommendations);
   }
 
   animeDetailsOfficial(id: number) {
