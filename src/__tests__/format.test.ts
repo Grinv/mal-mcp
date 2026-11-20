@@ -702,3 +702,23 @@ test("summarizeStacks drops a stack with no mal_id instead of failing the page",
   assert.equal(r.results.length, 1);
   assert.equal(r.results[0]!.mal_id, 1);
 });
+
+// Tenrai sends `images: { jpg: { image_url: null } }` on every episode (seen live on Naruto,
+// 2026-11-20). A null reaching the optional-string image_url field failed each entry's schema,
+// so get_anime_episodes silently returned no episodes at all.
+test("summarizeEpisodes keeps an episode whose image is an explicit null", () => {
+  const r = summarizeEpisodes(
+    [
+      {
+        mal_id: 1,
+        title: "Enter: Naruto Uzumaki!",
+        filler: false,
+        recap: false,
+        images: { jpg: { image_url: null } },
+      },
+    ],
+    undefined,
+  );
+  assert.equal(r.episodes.length, 1);
+  assert.equal(r.episodes[0]!.image_url, undefined);
+});

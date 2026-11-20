@@ -82,7 +82,7 @@ function relationEntries(entry: RelationRef[] | undefined): Record<string, unkno
 }
 
 interface RawImages {
-  jpg?: { image_url?: string; large_image_url?: string };
+  jpg?: { image_url?: string | null; large_image_url?: string | null };
 }
 
 interface DateRange {
@@ -169,8 +169,11 @@ export function names(refs: NamedRef[] | undefined): string[] {
   return (refs ?? []).map((r) => r.name).filter((n): n is string => typeof n === "string");
 }
 
+// `|| undefined`, not `??`: Tenrai sends an explicit `null` for a missing image (e.g. every
+// episode's `images.jpg.image_url`), and a null in an optional-string output field fails the
+// entry's schema — which dropped every episode of every anime.
 function imageUrl(images: RawImages | undefined): string | undefined {
-  return images?.jpg?.large_image_url ?? images?.jpg?.image_url;
+  return images?.jpg?.large_image_url || images?.jpg?.image_url || undefined;
 }
 
 // Tenrai returns score 0 to mean "no score yet" (see docs "JSON Notes"); surface
