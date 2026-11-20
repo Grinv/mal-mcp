@@ -11,6 +11,7 @@
 // right here, instead of only surfacing as silent drift between two
 // independently-maintained files.
 import type { z } from "zod";
+import { note } from "./notes.ts";
 import {
   animeDetailSchema,
   animeSummarySchema,
@@ -209,7 +210,8 @@ export function clean<T extends object>(obj: T): Record<string, unknown> {
  *  like mal_id) is dropped instead of failing the whole call. Mirrors `TenraiClient`'s `#list()`
  *  per-item-drop policy for endpoints that return a single top-level item per raw entry; this
  *  covers shapers that instead combine many entries into one outer `.parse()` call, where a lone
- *  bad entry would otherwise take the entire response down with it. */
+ *  bad entry would otherwise take the entire response down with it. A drop is noted
+ *  (lib/notes.ts), so the agent learns the result is incomplete. */
 export function mapLenient<T, S extends z.ZodTypeAny>(
   items: T[],
   itemSchema: S,
@@ -220,6 +222,7 @@ export function mapLenient<T, S extends z.ZodTypeAny>(
     const result = itemSchema.safeParse(build(item));
     if (result.success) out.push(result.data);
   }
+  if (out.length < items.length) note({ dropped: items.length - out.length });
   return out;
 }
 

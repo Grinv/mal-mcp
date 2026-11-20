@@ -49,6 +49,7 @@ import {
   type RawStack,
 } from "../lib/format.ts";
 import type { Logger } from "../lib/logger.ts";
+import { note } from "../lib/notes.ts";
 import type { Config } from "../config.ts";
 import type { GenreFilter } from "./tenraiEnums.ts";
 import type {
@@ -192,6 +193,7 @@ export class TenraiClient {
         results.push(summarize(item));
       } catch (err) {
         this.#logger.warn(`dropping malformed ${path} list item`, err);
+        note({ dropped: 1 });
       }
     }
     return { results, page: pageInfo(res.pagination) };
@@ -220,27 +222,17 @@ export class TenraiClient {
     });
   }
 
-  /** Cache by `key`, but only when the value came from Tenrai itself. The official-API fallback
-   *  is deliberately thinner (see formatOfficial.ts's *_FALLBACK_GAPS), so caching its response
-   *  would pin the degraded payload under this key for the whole TTL — one transient 5xx would
-   *  keep serving a stripped-down entry for minutes after Tenrai recovered, with nothing in the
-   *  response saying so. The fallback value is still returned to this caller; it just isn't kept.
-   *  Only the cached read paths need this: the uncached ones (search/top/season) can't poison
-   *  anything. */
+  /** Cache by `key` a read that can fall back to the official API. A fallback answer is
+   *  noted (readFallback.ts), which also keeps TtlCache from storing it: the thinner payload
+   *  would stay pinned under this key for the whole TTL after Tenrai recovered. */
   #cachedWithFallback(
     key: string,
     label: string,
     primary: () => Promise<Record<string, unknown>>,
     fallbackCall: () => Promise<Record<string, unknown>>,
   ): Promise<Record<string, unknown>> {
-    let servedByFallback = false;
-    return this.#cache.wrapStaleOnError(
-      key,
-      () =>
-        withFallback(this.#logger, this.#fallback, label, primary, fallbackCall, () => {
-          servedByFallback = true;
-        }),
-      () => !servedByFallback,
+    return this.#cache.wrapStaleOnError(key, () =>
+      withFallback(this.#logger, this.#fallback, label, primary, fallbackCall),
     );
   }
 

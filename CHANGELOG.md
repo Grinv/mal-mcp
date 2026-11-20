@@ -21,6 +21,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- Say when a result is degraded — served from the official-API fallback, a cached copy while Tenrai is down, or with malformed upstream entries left out — in a `notice` field the model reads, with typed `_meta` keys for client applications. See [docs/errors.md](docs/errors.md#degraded-results).
 - Attach every tool error as an RFC 9457 problem in `_meta["io.github.Grinv.mal-mcp/problem"]` (type, title, detail, retryable, upstream status) for client applications; the error text the model reads is its `detail`. See [docs/errors.md](docs/errors.md).
 - Add `min_score`/`max_score` and `min_members`/`max_members` to `get_top_anime`/`get_top_manga`.
 - Add `ids` to `search_anime`/`search_manga`, to fetch several known titles in one call.

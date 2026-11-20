@@ -7,6 +7,7 @@
 // failure mode.
 import { ApiError, isOutage } from "../lib/errors.ts";
 import type { Logger } from "../lib/logger.ts";
+import { note } from "../lib/notes.ts";
 
 // Structurally satisfied by OfficialReadsClient (see server.ts wiring) — kept as an interface
 // here so this module doesn't need to import that client module directly. `sfw` is the one
@@ -66,16 +67,14 @@ export interface ReadFallback {
  *  plausibly can; a 400/401/403/404/422 is a real answer the official API would repeat) with a Client-ID
  *  fallback configured, retry once via `fallback` instead of throwing. `fallback` always loses
  *  some filtering fidelity vs `primary` (the official API's params don't line up 1:1 with
- *  Tenrai's) — a degraded-mode trade-off, not parity. `onFallback` fires just before that retry,
- *  so a caching caller can tell a full primary response apart from a thinner fallback one and
- *  decline to cache the latter. */
+ *  Tenrai's) — a degraded-mode trade-off, not parity, so a fallback answer is noted
+ *  (lib/notes.ts): the agent is told, and TtlCache doesn't store it. */
 export async function withFallback(
   logger: Logger,
   fallback: ReadFallback | undefined,
   label: string,
   primary: () => Promise<Record<string, unknown>>,
   fallbackCall: () => Promise<Record<string, unknown>>,
-  onFallback?: () => void,
 ): Promise<Record<string, unknown>> {
   try {
     return await primary();
@@ -94,9 +93,10 @@ export async function withFallback(
       });
     }
     logger.warn(`Tenrai ${label} failed (${err.code}); falling back to the official MAL API`);
-    onFallback?.();
     try {
-      return await fallbackCall();
+      const result = await fallbackCall();
+      note({ fallback: true });
+      return result;
     } catch (fallbackErr) {
       // The fallback's own error must never be the one the agent sees: it describes a backend the
       // caller never asked for, and its code misdirects. A 401 from a revoked Client ID reads as

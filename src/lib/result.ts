@@ -4,6 +4,7 @@
 import { inspect } from "node:util";
 import { ApiError, redact, ToolError, type ApiErrorCode, type ApiErrorHint } from "./errors.ts";
 import type { Logger } from "./logger.ts";
+import { hasNotes, type CallNotes } from "./notes.ts";
 import { META_PREFIX, REPO_URL } from "../version.ts";
 
 export interface ToolResult {
@@ -18,11 +19,58 @@ export interface ToolResult {
  *
  * The text is compact (no indentation): MCP clients that don't read
  * `structuredContent` fall back to this string and feed it to the model, so
- * pretty-print whitespace would be pure token overhead. */
-export function jsonResult(structured: Record<string, unknown>): ToolResult {
+ * pretty-print whitespace would be pure token overhead.
+ *
+ * `notes` (lib/notes.ts) says how the data is degraded. The model must learn it, and it doesn't
+ * read `_meta`, so it goes in the data itself as `notice` (in structuredContent and so in the
+ * text mirror; registerTools adds the field to every outputSchema), with a typed copy in `_meta`
+ * for the client application. */
+export function jsonResult(structured: Record<string, unknown>, notes: CallNotes = {}): ToolResult {
+  const data = hasNotes(notes) ? { ...structured, notice: noticeText(notes) } : structured;
   return {
-    content: [{ type: "text", text: JSON.stringify(structured) }],
-    structuredContent: structured,
+    content: [{ type: "text", text: JSON.stringify(data) }],
+    structuredContent: data,
+    ...(hasNotes(notes) ? { _meta: noticeMeta(notes) } : {}),
+  };
+}
+
+/** `_meta` keys for degraded data, under this server's prefix. */
+export const STALE_META_KEY = `${META_PREFIX}stale`;
+export const FALLBACK_META_KEY = `${META_PREFIX}fallback`;
+export const PARTIAL_META_KEY = `${META_PREFIX}partial`;
+
+function noticeText(n: CallNotes): string {
+  return [
+    n.fallback
+      ? "Tenrai was unavailable, so this came from the official MyAnimeList API: some fields " +
+        "are missing and some filters were ignored (see this tool's description)."
+      : undefined,
+    n.staleAgeMs !== undefined
+      ? `Tenrai was unavailable, so this is a cached copy fetched ${ageText(n.staleAgeMs)} ago.`
+      : undefined,
+    n.dropped
+      ? `${n.dropped} malformed upstream ${n.dropped === 1 ? "entry was" : "entries were"} ` +
+        "left out, so this result is incomplete."
+      : undefined,
+  ]
+    .filter(Boolean)
+    .join(" ");
+}
+
+function ageText(ms: number): string {
+  const minutes = Math.round(ms / 60_000);
+  if (minutes < 1) return "less than a minute";
+  if (minutes < 120) return `${minutes} minute${minutes === 1 ? "" : "s"}`;
+  return `${Math.round(minutes / 60)} hours`;
+}
+
+function noticeMeta(n: CallNotes): Record<string, unknown> {
+  return {
+    ...(n.staleAgeMs === undefined
+      ? {}
+      : { [STALE_META_KEY]: { age_seconds: Math.round(n.staleAgeMs / 1000) } }),
+    ...(n.fallback ? { [FALLBACK_META_KEY]: true } : {}),
+    ...(n.dropped ? { [PARTIAL_META_KEY]: { dropped: n.dropped } } : {}),
   };
 }
 

@@ -6,9 +6,10 @@
 // defineTool() is an identity function — it exists only so each call site's own inputSchema
 // literal drives the generic, giving `handler` the exact same argument-type inference a plain
 // server.registerTool() call already gets.
-import type { z } from "zod";
+import { z } from "zod";
 import type { McpServer, ToolAnnotations } from "@modelcontextprotocol/server";
 import type { Logger } from "../lib/logger.ts";
+import { callNotes, type CallNotes } from "../lib/notes.ts";
 import { jsonResult } from "../lib/result.ts";
 import { guard } from "./guard.ts";
 
@@ -51,10 +52,33 @@ export function registerTools(
         title: tool.title,
         description: tool.description,
         inputSchema: tool.inputSchema,
-        outputSchema: tool.outputSchema,
+        outputSchema: withNotice(tool.outputSchema),
         annotations: tool.annotations,
       },
-      (args: unknown) => guard(async () => jsonResult(await tool.handler(args)), logger),
+      (args: unknown) =>
+        guard(async () => {
+          const notes: CallNotes = {};
+          const data = await callNotes.run(notes, () => tool.handler(args));
+          return jsonResult(data, notes);
+        }, logger),
     );
   }
+}
+
+/** Every tool's output may carry a `notice` (lib/result.ts's jsonResult), so its advertised
+ *  schema must allow one. */
+function withNotice(schema: z.ZodType): z.ZodType {
+  if (!(schema instanceof z.ZodObject)) {
+    throw new Error("Every tool's outputSchema must be an object schema, to carry `notice`.");
+  }
+  return schema.extend({
+    notice: z
+      .string()
+      .describe(
+        "Present only when the data is degraded: served from the official MAL API fallback, " +
+          "a cached copy while Tenrai is down, or with malformed upstream entries left out. " +
+          "Mention it when it affects the answer.",
+      )
+      .optional(),
+  });
 }

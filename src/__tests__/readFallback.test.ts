@@ -7,6 +7,7 @@ import {
   type ReadFallback,
 } from "../clients/readFallback.ts";
 import { ApiError } from "../lib/errors.ts";
+import { callNotes, type CallNotes } from "../lib/notes.ts";
 import type { Logger } from "../lib/logger.ts";
 
 function fakeLogger(): Logger & { warnings: string[] } {
@@ -241,36 +242,30 @@ test("a failing fallback rethrows the original Tenrai error, not the fallback's 
   );
 });
 
-test("withFallback signals a caller when the fallback served the response", async () => {
-  const logger = fakeLogger();
-  let degraded = false;
-  await withFallback(
-    logger,
-    fakeFallback(),
-    "anime details",
-    async () => {
-      throw new ApiError({ code: "server_error", status: 503, retryable: true, message: "503" });
-    },
-    async () => ({ mal_id: 1 }),
-    () => {
-      degraded = true;
-    },
+test("withFallback notes when the fallback served the response, and only then", async () => {
+  const served: CallNotes = {};
+  await callNotes.run(served, () =>
+    withFallback(
+      fakeLogger(),
+      fakeFallback(),
+      "anime details",
+      async () => {
+        throw new ApiError({ code: "server_error", status: 503, message: "503" });
+      },
+      async () => ({ mal_id: 1 }),
+    ),
   );
-  assert.equal(degraded, true);
-});
+  assert.deepEqual(served, { fallback: true });
 
-test("withFallback leaves the signal untouched when the primary succeeds", async () => {
-  const logger = fakeLogger();
-  let degraded = false;
-  await withFallback(
-    logger,
-    fakeFallback(),
-    "anime details",
-    async () => ({ mal_id: 1 }),
-    async () => ({ mal_id: 2 }),
-    () => {
-      degraded = true;
-    },
+  const primary: CallNotes = {};
+  await callNotes.run(primary, () =>
+    withFallback(
+      fakeLogger(),
+      fakeFallback(),
+      "anime details",
+      async () => ({ mal_id: 1 }),
+      async () => ({ mal_id: 2 }),
+    ),
   );
-  assert.equal(degraded, false);
+  assert.deepEqual(primary, {});
 });

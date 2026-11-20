@@ -2,6 +2,7 @@
 // pressure on rate-limited upstreams. Expired entries are retained (bounded by
 // max size) so they can be served as a stale fallback when the upstream is down.
 import { isOutage } from "./errors.ts";
+import { callNotes, note, type CallNotes } from "./notes.ts";
 
 // How long past expiry an entry may still stand in during an outage: a day-old anime page beats
 // an error, but the cache must not resurrect arbitrarily old data in a long-running server.
@@ -9,7 +10,10 @@ const MAX_STALE_MS = 24 * 60 * 60 * 1000;
 
 interface Entry<T> {
   value: T;
-  expires: number;
+  fetched: number;
+  // What computing the value noted (e.g. dropped malformed entries), replayed on every hit so a
+  // cached result says what the fresh one said.
+  notes: CallNotes;
 }
 
 export class TtlCache<T> {
@@ -20,7 +24,7 @@ export class TtlCache<T> {
   // racing on the same cold/expired key (e.g. two tools reading the same
   // cached resource at once) would each fire their own upstream request; the
   // second now shares the first's promise instead.
-  readonly #pending = new Map<string, Promise<T>>();
+  readonly #pending = new Map<string, Promise<{ value: T; notes: CallNotes }>>();
 
   constructor(ttlMs: number, max = 500) {
     this.#ttlMs = ttlMs;
@@ -29,24 +33,21 @@ export class TtlCache<T> {
 
   /** Fresh (non-expired) value, or undefined. */
   get(key: string): T | undefined {
-    const hit = this.#map.get(key);
-    if (!hit) return undefined;
-    return hit.expires > Date.now() ? hit.value : undefined;
+    return this.#fresh(key)?.value;
   }
 
   /** A value expired no longer than MAX_STALE_MS ago, or undefined — the stale fallback. */
   getStale(key: string): T | undefined {
-    const hit = this.#map.get(key);
-    return hit && Date.now() - hit.expires <= MAX_STALE_MS ? hit.value : undefined;
+    return this.#stale(key)?.value;
   }
 
-  set(key: string, value: T): void {
+  set(key: string, value: T, notes: CallNotes = {}): void {
     if (this.#ttlMs <= 0) return;
     if (!this.#map.has(key) && this.#map.size >= this.#max) {
       const oldest = this.#map.keys().next().value;
       if (oldest !== undefined) this.#map.delete(oldest);
     }
-    this.#map.set(key, { value, expires: Date.now() + this.#ttlMs });
+    this.#map.set(key, { value, fetched: Date.now(), notes });
   }
 
   /** Get-or-compute, caching the resolved value. The plain counterpart to
@@ -54,52 +55,66 @@ export class TtlCache<T> {
    *  no caller here — sibling carcasses use it), but both stay part of this
    *  reusable cache by design. Not dead code. */
   async wrap(key: string, compute: () => Promise<T>): Promise<T> {
-    const cached = this.get(key);
-    if (cached !== undefined) return cached;
-    return this.#dedupe(key, compute);
+    const hit = this.#fresh(key);
+    if (hit) return replay(hit);
+    return replay(await this.#dedupe(key, compute));
   }
 
   /**
    * Like wrap, but if `compute` fails with an outage (errors.ts KIND) and a recently expired
-   * value exists, serve that instead of failing. Lets reads degrade gracefully while the
-   * upstream is down; an authoritative answer (a 404, a bad request) is never papered over.
+   * value exists, serve that instead of failing, noting its age. Lets reads degrade gracefully
+   * while the upstream is down; an authoritative answer (a 404, a bad request) is never
+   * papered over.
    */
-  /** `shouldCache` lets a caller compute a value but decline to store it — used when the value
-   *  came from a degraded path (see TenraiClient's official-API fallback) and caching it would
-   *  pin the thinner payload under this key for the whole TTL, long after the primary recovered.
-   *  Declining to store still serves the value to this caller and to everyone deduped onto the
-   *  same in-flight promise. */
-  async wrapStaleOnError(
-    key: string,
-    compute: () => Promise<T>,
-    shouldCache?: (value: T) => boolean,
-  ): Promise<T> {
-    const fresh = this.get(key);
-    if (fresh !== undefined) return fresh;
+  async wrapStaleOnError(key: string, compute: () => Promise<T>): Promise<T> {
+    const hit = this.#fresh(key);
+    if (hit) return replay(hit);
     try {
-      return await this.#dedupe(key, compute, shouldCache);
+      return replay(await this.#dedupe(key, compute));
     } catch (err) {
-      const stale = isOutage(err) ? this.getStale(key) : undefined;
-      if (stale !== undefined) return stale;
-      throw err;
+      const stale = isOutage(err) ? this.#stale(key) : undefined;
+      if (!stale) throw err;
+      note({ staleAgeMs: Date.now() - stale.fetched });
+      return replay(stale);
     }
+  }
+
+  #fresh(key: string): Entry<T> | undefined {
+    const hit = this.#map.get(key);
+    return hit && hit.fetched + this.#ttlMs > Date.now() ? hit : undefined;
+  }
+
+  #stale(key: string): Entry<T> | undefined {
+    const hit = this.#map.get(key);
+    return hit && Date.now() - (hit.fetched + this.#ttlMs) <= MAX_STALE_MS ? hit : undefined;
   }
 
   // Share one in-flight compute() promise across concurrent callers of the
   // same key, so a cold/expired key triggers exactly one upstream fetch no
-  // matter how many callers race on it. The resolved value is cached exactly
-  // once (by the shared promise's own .then, not per-caller); a rejection
-  // propagates to every waiter and clears the slot so the next call retries.
-  #dedupe(key: string, compute: () => Promise<T>, shouldCache?: (value: T) => boolean): Promise<T> {
+  // matter how many callers race on it. compute() runs in its own notes record,
+  // handed to every waiter with the value. The value is cached exactly once (by
+  // the shared promise, not per-caller) — unless it came from the official-API
+  // fallback, which is thinner and would stay pinned for the whole TTL long after
+  // Tenrai recovered. A rejection propagates to every waiter and clears the slot
+  // so the next call retries.
+  #dedupe(key: string, compute: () => Promise<T>): Promise<{ value: T; notes: CallNotes }> {
     const inFlight = this.#pending.get(key);
     if (inFlight) return inFlight;
-    const promise = compute()
+    const notes: CallNotes = {};
+    const promise = callNotes
+      .run(notes, compute)
       .then((value) => {
-        if (!shouldCache || shouldCache(value)) this.set(key, value);
-        return value;
+        if (!notes.fallback) this.set(key, value, notes);
+        return { value, notes };
       })
       .finally(() => this.#pending.delete(key));
     this.#pending.set(key, promise);
     return promise;
   }
+}
+
+/** Note on the current call what an entry noted, and return its value. */
+function replay<T>({ value, notes }: { value: T; notes: CallNotes }): T {
+  note(notes);
+  return value;
 }

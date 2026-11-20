@@ -47,6 +47,23 @@ copy if that expired no more than a day ago. Every other failure is the
 upstream's real answer (a 404, a rejected token, a bad request) and is always
 reported. The problem below is what you get when neither applies.
 
+## Degraded results
+
+A successful result says so when its data is degraded, in the data itself,
+where the model reads it: an optional `notice` field on every tool's output
+(in `structuredContent` and its text mirror), e.g. `"Tenrai was unavailable,
+so this is a cached copy fetched 12 minutes ago."`. The client application
+gets the same facts typed in `_meta`:
+
+| `_meta` key                        | Value                | When                                                         |
+| ---------------------------------- | -------------------- | ------------------------------------------------------------ |
+| `io.github.Grinv.mal-mcp/fallback` | `true`               | the data came from the official-API fallback                 |
+| `io.github.Grinv.mal-mcp/stale`    | `{"age_seconds": N}` | a cached copy stood in for an outage; N since it was fetched |
+| `io.github.Grinv.mal-mcp/partial`  | `{"dropped": N}`     | N malformed upstream entries were left out                   |
+
+A fallback answer is never cached. A cached result with dropped entries says
+so on every hit, not just the first.
+
 ## unauthorized
 
 MyAnimeList rejected the access token: missing, expired or revoked. When the

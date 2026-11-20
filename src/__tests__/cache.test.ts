@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { TtlCache } from "../lib/cache.ts";
 import { ApiError } from "../lib/errors.ts";
+import { callNotes, note, type CallNotes } from "../lib/notes.ts";
 
 const outage = () => new ApiError({ code: "server_error", message: "upstream down" });
 
@@ -159,29 +160,52 @@ test("ttl <= 0 disables caching", async () => {
   assert.equal(calls, 2);
 });
 
-test("wrapStaleOnError skips caching when shouldCache says no", async () => {
+test("a fallback answer is served but not cached; other notes are cached and replayed", async () => {
   const cache = new TtlCache<string>(60_000);
   let calls = 0;
-  const compute = async () => {
+  const fallback = async () => {
     calls += 1;
+    note({ fallback: true });
     return `v${calls}`;
   };
-  // The degraded-response case: the value is still returned, but must not be pinned under the
-  // key, or one transient fallback would keep serving the thinner payload for the whole TTL.
-  assert.equal(await cache.wrapStaleOnError("k", compute, () => false), "v1");
-  assert.equal(cache.get("k"), undefined);
-  assert.equal(await cache.wrapStaleOnError("k", compute, () => false), "v2");
+  // A thinner fallback payload must not be pinned under the key for the whole TTL.
+  const first: CallNotes = {};
+  assert.equal(await callNotes.run(first, () => cache.wrapStaleOnError("k", fallback)), "v1");
+  assert.deepEqual(first, { fallback: true });
+  assert.equal(await cache.wrapStaleOnError("k", fallback), "v2");
   assert.equal(calls, 2);
+
+  // A cached result still says what the fresh one said.
+  await cache.wrapStaleOnError("p", async () => {
+    note({ dropped: 2 });
+    return "partial";
+  });
+  const hit: CallNotes = {};
+  assert.equal(await callNotes.run(hit, () => cache.wrapStaleOnError("p", fallback)), "partial");
+  assert.deepEqual(hit, { dropped: 2 });
 });
 
-test("wrapStaleOnError caches as usual when shouldCache says yes", async () => {
-  const cache = new TtlCache<string>(60_000);
-  let calls = 0;
+test("a stale serve notes its age, and every deduped waiter gets the notes", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+  const cache = new TtlCache<number>(1_000);
+  await cache.wrapStaleOnError("k", async () => 1);
+  t.mock.timers.tick(61_000);
+  const a: CallNotes = {};
+  assert.equal(
+    await callNotes.run(a, () => cache.wrapStaleOnError("k", async () => Promise.reject(outage()))),
+    1,
+  );
+  assert.deepEqual(a, { staleAgeMs: 61_000 });
+
+  const x: CallNotes = {};
+  const y: CallNotes = {};
   const compute = async () => {
-    calls += 1;
-    return `v${calls}`;
+    note({ dropped: 1 });
+    return 2;
   };
-  assert.equal(await cache.wrapStaleOnError("k", compute, () => true), "v1");
-  assert.equal(await cache.wrapStaleOnError("k", compute, () => true), "v1");
-  assert.equal(calls, 1);
+  await Promise.all([
+    callNotes.run(x, () => cache.wrapStaleOnError("d", compute)),
+    callNotes.run(y, () => cache.wrapStaleOnError("d", compute)),
+  ]);
+  assert.deepEqual([x, y], [{ dropped: 1 }, { dropped: 1 }]);
 });

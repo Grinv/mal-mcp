@@ -24,6 +24,7 @@ import {
   type OfficialAnimeStatistics,
 } from "../lib/formatOfficial.ts";
 import type { Logger } from "../lib/logger.ts";
+import { note } from "../lib/notes.ts";
 import type { SeasonOrderBy, SortDir } from "./tenraiEnums.ts";
 import type { Config } from "../config.ts";
 
@@ -341,6 +342,7 @@ export class OfficialReadsClient {
         results.push(summarize(d.node));
       } catch (err) {
         this.#logger.warn(`dropping malformed ${path} list item`, err);
+        note({ dropped: 1 });
       }
     }
     return { results, page: { has_next_page: Boolean(res.paging?.next) } };

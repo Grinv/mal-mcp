@@ -135,6 +135,13 @@ npm run check:api      # live upstream health-check (network)
     the problem itself goes in `_meta["io.github.Grinv.mal-mcp/problem"]`
     (never `structuredContent`). Each problem type has a section in
     [docs/errors.md](docs/errors.md) (a test keeps them in step).
+- Degraded data is never silent. Wherever it happens — a stale cache serve
+  (`TtlCache`), an official-API fallback (`withFallback`), a malformed entry
+  dropped (`#list`, `mapLenient`) — call `note()` (lib/notes.ts); the
+  AsyncLocalStorage record `registerTools()` opens per call collects it, and
+  `jsonResult()` turns it into the `notice` field the model reads (every
+  outputSchema gets it from `registerTools()`) plus typed `_meta` keys for the
+  client. A new way of substituting or dropping data needs its own `note()`.
 - Every tool declares an `outputSchema` (SEP-2106, MCP structured content) — add
   or reuse a schema in `format.schemas.ts` (or the matching client's loose
   schema, e.g. in `clients/mal.ts`) for any new tool.
