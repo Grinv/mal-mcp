@@ -189,10 +189,15 @@ npm run check:spec     # Tenrai shapers vs notes/tenrai-openapi-spec.json (run a
     required: its absence is an unreadable response (`bad_response`), never
     "empty" (`?? []` there turns an error envelope into "the user has no
     list").
-  - Act on an upstream's verdict by its explicit code, not a proxy. "The
-    refresh token is dead" is OAuth's `error: "invalid_grant"`
-    (`ApiError.upstreamError`), not "a 400/401" (`invalid_client` is a wrong
-    `MAL_CLIENT_ID`) and not "not retryable" (`bad_response` isn't either).
+  - Act on an upstream's verdict by its explicit code, not a proxy — and the
+    code the upstream really sends, checked live, not the one a spec names.
+    "The refresh token is dead" is OAuth's `error` code
+    (`ApiError.upstreamError`): RFC 6749 says `invalid_grant`, but MAL sends
+    `401 invalid_request` for it (captured 2026-11-22). Not "a 400/401"
+    (`invalid_client` is a wrong `MAL_CLIENT_ID`), and not "not retryable"
+    (`bad_response` isn't either). Before discarding state on such a verdict,
+    check it is still the state the verdict was about: a login that finished
+    meanwhile replaced it.
   - Anything noted while parsing is scoped to what it describes: a dropped
     list element's nested drops don't count (`lenientArray` parses each
     element in its own notes record).

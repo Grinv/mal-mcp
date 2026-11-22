@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { createServer, type AddressInfo } from "node:net";
 import { MalClient } from "../clients/mal.ts";
-import { ApiError } from "../lib/errors.ts";
+import { ApiError, ToolError } from "../lib/errors.ts";
 import { callSignal } from "../lib/cancel.ts";
 import { TokenStore, type TokenState } from "../lib/tokenStore.ts";
 import { loadConfig } from "../config.ts";
@@ -381,8 +381,83 @@ describe("login", { timeout: 10_000 }, () => {
     await client.startLogin({ open: () => {} });
     await assert.rejects(
       () => client.submitRedirect(`http://localhost:${port}/callback?code=X&state=forged`),
-      /state mismatch/i,
+      // The agent reads only the hint's sentence (toProblem never shows `message`), so the
+      // mismatch must carry one telling it to use the newest login URL.
+      (err: unknown) =>
+        err instanceof ApiError &&
+        /state mismatch/i.test(err.message) &&
+        err.hint === "oauth_state_mismatch",
     );
+  });
+
+  // A bad paste is the caller's input, not a server bug: invalid_arguments with what to do.
+  test("submitRedirect turns a denied, code-less or blank paste into invalid_arguments", async (t) => {
+    const port = await occupyPort(t);
+    const client = new MalClient(
+      loadConfig({ MAL_CLIENT_ID: "cid", MAL_OAUTH_PORT: String(port) }),
+      silentLogger(),
+    );
+    await client.startLogin({ open: () => {} });
+    for (const [paste, re] of [
+      [
+        `http://localhost:${port}/callback?error=access_denied&state=x`,
+        /not granted \(access_denied\)/,
+      ],
+      [`http://localhost:${port}/callback?state=x`, /has no `code`/],
+      ["   ", /Paste the redirected URL/],
+    ] as const) {
+      await assert.rejects(
+        () => client.submitRedirect(paste),
+        (err: unknown) =>
+          err instanceof ToolError && err.code === "invalid_arguments" && re.test(err.message),
+      );
+    }
+  });
+
+  // A refresh token rejected while a login finished meanwhile must not erase the new login.
+  test("a refresh rejected after a login completed keeps the new login", async (t) => {
+    const port = await occupyPort(t);
+    const storePath = tempStorePath("refresh-vs-login");
+    rmSync(storePath, { force: true });
+    const store = new TokenStore(storePath, silentLogger());
+    store.save({ accessToken: "old", refreshToken: "R1", expiresAt: 0 });
+    // invalid_grant, which every version treated as dead: this tests the compare, not the code.
+    const { promise: refreshAnswer, resolve: answerRefresh } = Promise.withResolvers<void>();
+    installFetch(
+      t,
+      mockFetch(async (url, init) => {
+        if (url.includes("/oauth2/token")) {
+          const body = new URLSearchParams(String(init?.body ?? ""));
+          if (body.get("grant_type") === "authorization_code") {
+            return jsonResponse({ access_token: "A2", refresh_token: "R2", expires_in: 3600 });
+          }
+          await refreshAnswer; // R1's refresh is slow; the login completes meanwhile
+          return jsonResponse({ error: "invalid_grant" }, { status: 401 });
+        }
+        const auth = new Headers(init?.headers).get("authorization");
+        return auth === "Bearer A2"
+          ? jsonResponse({ id: 1, name: "me" })
+          : jsonResponse({ error: "unauthorized" }, { status: 401 });
+      }),
+    );
+    try {
+      const client = new MalClient(
+        loadConfig({ MAL_CLIENT_ID: "cid", MAL_OAUTH_PORT: String(port) }),
+        silentLogger(),
+        store,
+      );
+      const call = client.getMyUserInfo().catch((e: unknown) => e);
+      const { authorizeUrl } = await client.startLogin({ open: () => {} });
+      const state = new URL(authorizeUrl).searchParams.get("state")!;
+      await client.submitRedirect(`http://localhost:${port}/callback?code=C&state=${state}`);
+      answerRefresh();
+      await call;
+      const persisted = JSON.parse(readFileSync(storePath, "utf8")) as TokenState;
+      assert.equal(persisted.refreshToken, "R2", "the new login survives R1's rejection");
+      assert.equal(client.isConfigured(), true);
+    } finally {
+      rmSync(storePath, { force: true });
+    }
   });
 
   test("submitRedirect without a started login errors", async () => {
@@ -569,6 +644,51 @@ test("a personal list page without data is bad_response, not an empty list", asy
     () => client.getMyAnimeList({}),
     (err: unknown) => err instanceof ApiError && err.code === "bad_response",
   );
+});
+
+// What MAL really sends for a spent, revoked or garbage refresh token (captured live,
+// 2026-11-22) — not RFC 6749's `invalid_grant`. It must count as dead: cleared once, with the
+// login_mal hint, instead of being re-sent to MAL on every personal-list call.
+test("MAL's own 401 invalid_request for a dead refresh token clears it once", async (t) => {
+  const storePath = tempStorePath("refresh-mal-401");
+  rmSync(storePath, { force: true });
+  const config = loadConfig({
+    MAL_ACCESS_TOKEN: "old",
+    MAL_CLIENT_ID: "cid",
+    MAL_REFRESH_TOKEN: "dead",
+  });
+  const store = new TokenStore(storePath, silentLogger());
+  let tokenPosts = 0;
+  installFetch(
+    t,
+    mockFetch((url) => {
+      if (url.includes("/oauth2/token")) {
+        tokenPosts += 1;
+        return jsonResponse(
+          {
+            error: "invalid_request",
+            message: "The refresh token is invalid.",
+            hint: "Cannot decrypt the refresh token",
+          },
+          { status: 401 },
+        );
+      }
+      return jsonResponse({ error: "unauthorized" }, { status: 401 });
+    }),
+  );
+  try {
+    const client = new MalClient(config, silentLogger(), store);
+    for (let i = 0; i < 3; i++) {
+      await assert.rejects(
+        () => client.getMyUserInfo(),
+        (err: unknown) => err instanceof ApiError && err.code === "unauthorized",
+      );
+    }
+    assert.equal(tokenPosts, 1, "the dead token is not re-sent");
+    assert.equal(client.isConfigured(), false);
+  } finally {
+    rmSync(storePath, { force: true });
+  }
 });
 
 describe("token store shared by several server processes", () => {

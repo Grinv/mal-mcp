@@ -4,7 +4,8 @@ import tseslint from "typescript-eslint";
 import prettier from "eslint-config-prettier";
 
 export default defineConfig(
-  globalIgnores(["dist/", "coverage/"]),
+  // notes/ is gitignored local scratch (ESLint, unlike Prettier, doesn't read .gitignore).
+  globalIgnores(["dist/", "coverage/", "notes/"]),
   js.configs.recommended,
   tseslint.configs.recommended,
   {

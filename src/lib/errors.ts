@@ -56,7 +56,8 @@ export type ApiErrorHint =
   | "client_id_would_help" // Tenrai failed and no MAL_CLIENT_ID enables the fallback
   | "fallback_also_failed" // Tenrai failed and so did the official-API fallback
   | "refresh_token_rejected" // MAL refused the stored refresh token
-  | "no_login_in_progress"; // submit_mal_redirect with no login_mal pending
+  | "no_login_in_progress" // submit_mal_redirect with no login_mal pending
+  | "oauth_state_mismatch"; // a redirect from an older login_mal than the pending one
 
 export interface ApiErrorOptions {
   code: ApiErrorCode;

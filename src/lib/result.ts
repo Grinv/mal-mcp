@@ -155,6 +155,9 @@ const HINT_TEXT: Record<ApiErrorHint, string> = {
     "The stored refresh token has expired or been revoked, so it can't be renewed " +
     "automatically: run login_mal.",
   no_login_in_progress: "No login is in progress: run login_mal first.",
+  oauth_state_mismatch:
+    "This redirect belongs to an earlier login_mal attempt. Open the newest authorize URL " +
+    "login_mal returned, click Allow, and paste the URL that one leads to.",
 };
 
 /**

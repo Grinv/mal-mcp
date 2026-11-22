@@ -37,6 +37,9 @@ function errMsg(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+// OAuth `error` codes that mean the refresh token itself is dead (see #doRefresh): RFC 6749's
+// `invalid_grant`, and the `invalid_request` MAL actually sends for one.
+const DEAD_REFRESH_TOKEN = new Set(["invalid_grant", "invalid_request"]);
 export class MalAuthManager {
   readonly #oauth: HttpClient;
   readonly #oauthBaseUrl: string;
@@ -215,20 +218,25 @@ export class MalAuthManager {
         schema: TokenResponseSchema,
       });
     } catch (err) {
-      // MAL answers an expired or revoked refresh token with 400, which classifies as
-      // `bad_request` and reaches the agent as "The request was rejected as invalid" — no hint
-      // that re-authorizing is the fix. Restate it as `unauthorized` so result.ts's existing
-      // login_mal guidance applies. Only for OAuth's own verdict on the token, `error:
-      // "invalid_grant"` (RFC 6749 §5.2: the refresh token is invalid, expired or revoked).
-      // Anything else says nothing about the token, and discarding it would log the user out:
-      // an outage (a 5xx, a dropped connection, a 200 whose body isn't a token) or a different
-      // verdict such as `invalid_client` (a wrong MAL_CLIENT_ID — fix the env var and the stored
-      // token still works). Neither "not retryable" nor "a 400/401" is that test.
-      if (err instanceof ApiError && err.upstreamError === "invalid_grant") {
+      // MAL's verdict that the refresh token is dead reaches the agent as "The request was
+      // rejected as invalid" — no hint that re-authorizing is the fix — so restate it as
+      // `unauthorized`, which carries the login_mal guidance. Only for that verdict, read from
+      // OAuth's `error` code: RFC 6749 §5.2 names it `invalid_grant`, but MAL itself answers a
+      // spent, revoked or garbage refresh token with `401 {"error":"invalid_request","message":
+      // "The refresh token is invalid."}` (captured live, 2026-11-22). Anything else says
+      // nothing about the token, and discarding it would log the user out: an outage (a 5xx, a
+      // dropped connection, a 200 whose body isn't a token) or `invalid_client` (a wrong
+      // MAL_CLIENT_ID — fix the env var and the stored token still works).
+      if (err instanceof ApiError && DEAD_REFRESH_TOKEN.has(err.upstreamError ?? "")) {
         // MAL rotates the refresh token on every use, so another process that spent this same
         // token a moment earlier makes ours fail. If it saved the new pair, carry on with that;
         // wiping the store here would log that other process out as well.
         if (!retried && this.#adoptStoreUpdate()) {
+          return this.#hasFreshAccessToken() ? this.#state.accessToken : this.#doRefresh(true);
+        }
+        // A login (or another refresh) that finished while this request was in flight already
+        // replaced the token MAL just rejected: that one is good, so keep it.
+        if (this.#refreshToken() !== refreshToken) {
           return this.#hasFreshAccessToken() ? this.#state.accessToken : this.#doRefresh(true);
         }
         // Drop the dead token so the next personal-list call fails fast with the same advice
@@ -248,6 +256,9 @@ export class MalAuthManager {
       throw err;
     }
 
+    // Same race, success side: a login that finished meanwhile is newer than this answer for
+    // the token it replaced (possibly another account's), so it wins.
+    if (this.#refreshToken() !== refreshToken) return this.#state.accessToken;
     this.#state = {
       accessToken: res.access_token,
       refreshToken: res.refresh_token ?? refreshToken,
@@ -360,6 +371,7 @@ export class MalAuthManager {
         new ApiError({
           code: "bad_request",
           message: "OAuth state mismatch; ignoring this redirect.",
+          hint: "oauth_state_mismatch",
         }),
       );
     }

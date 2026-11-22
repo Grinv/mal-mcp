@@ -8,6 +8,7 @@
 //   - manual paste of the redirected URL (works everywhere, incl. SSH/remote/
 //     headless where localhost isn't reachable from the user's browser).
 // Both paths converge on the same code→token exchange.
+import { ToolError } from "./errors.ts";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -59,15 +60,28 @@ function redirectParams(redirect: string): URLSearchParams | undefined {
  *  code string. Throws with the OAuth `error` when the redirect denied access. */
 export function extractCode(redirect: string): string {
   const params = redirectParams(redirect);
+  // A bad paste is the caller's input, not a bug: ToolError, so the agent reads what to do.
   if (params) {
     const err = params.get("error");
-    if (err) throw new Error(`authorization denied: ${err}`);
+    if (err) {
+      throw new ToolError(
+        "invalid_arguments",
+        `MyAnimeList says the authorization was not granted (${err}). Run login_mal again and ` +
+          "click Allow.",
+      );
+    }
     const code = params.get("code");
     if (code) return code;
-    throw new Error("no `code` found in the pasted redirect URL");
+    throw new ToolError(
+      "invalid_arguments",
+      "The pasted URL has no `code`. Paste the URL the browser landed on after clicking Allow " +
+        "(it contains ?code=...), not the authorize URL.",
+    );
   }
   const text = redirect.trim();
-  if (!text) throw new Error("empty redirect/code");
+  if (!text) {
+    throw new ToolError("invalid_arguments", "Paste the redirected URL, or just its code value.");
+  }
   return text; // treat the whole string as the bare code
 }
 
