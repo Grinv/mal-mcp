@@ -133,7 +133,8 @@ export function parseUpstream<S extends z.ZodType>(
 /** Whether MAL rejected the Client ID itself, in the two ways it says so (both captured live with
  *  a wrong id, fixtures/mal-live.json): the token endpoint's `invalid_client`, and the API's
  *  `400 "Invalid client id"` (its `error` code is just bad_request, so the message decides). A
- *  403 is not one: MAL sends it with no Client ID at all, and for other reasons too. */
+ *  403 is not one: MAL sends it with no Client ID at all; probed live with a valid id (reads, a
+ *  missing id, no token, bad params: 200/404/401/400), it never came back 403. */
 export function clientIdRejected(err: ApiError): boolean {
   if (err.credential !== "client_id") return false;
   return (
