@@ -4,37 +4,44 @@ on:
   push:
     tags: ["v*"]
 
-# contents: write → create the GitHub Release + upload the .mcpb asset.
-# id-token: write → npm provenance attestation (OIDC).
 permissions:
-  contents: write
-  id-token: write
+  contents: read
 
 jobs:
-  release:
+  # The full CI (test matrix, lint, coverage, audit) on the tagged commit; its quality job builds
+  # dist/ and the .mcpb that the publish job ships.
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  # Holds the publishing credentials but runs no dependency code: no `npm ci`, no build
+  # (package.json has no prepublishOnly or prepack), only the CI's artifact.
+  # contents: write → create the GitHub Release + upload the .mcpb asset.
+  # id-token: write → npm Trusted Publishing (OIDC) + MCP Registry login.
+  publish:
+    needs: ci
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Node 24: npm 12 (installed below) needs ^24.15.0. No cache: nothing is installed.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-          cache: npm
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: package
       - name: Verify tag matches package.json version
         run: |
           PKG_VERSION="$(node -p "require('./package.json').version")"
           [ "v${PKG_VERSION}" = "${GITHUB_REF_NAME}" ] || { echo "::error::tag ${GITHUB_REF_NAME} does not match package.json version ${PKG_VERSION}"; exit 1; }
-      - run: npm ci
+      # Needs no packages: scripts/check-api.ts imports nothing (plain fetch).
       - name: Health-check upstream APIs (gate)
         run: npm run check:api
-      # Build + test are the pre-publish gate: build runs before the .mcpb pack
-      # (which needs dist/) and test runs before the irreversible GitHub Release,
-      # so a failure aborts the release cleanly. This is the single build+test for
-      # a release — package.json intentionally has no `prepublishOnly` hook, which
-      # would otherwise re-run both again at `npm publish` time in this same job.
-      - run: npm run build
-      - run: npm test
-      - name: Pack .mcpb bundle
-        run: npx mcpb pack . mal-mcp.mcpb
       # Use CHANGELOG.md as the single source of truth for release notes: extract
       # this version's section and feed it as the GitHub Release body.
       - name: Extract release notes from CHANGELOG
@@ -82,18 +89,18 @@ jobs:
       # every other tool in this workflow being pinned to an exact commit/tag
       # (checkout/setup-node/gh-release above). npm 12.0.0 shipped a broken
       # provenance path ("Cannot find module 'sigstore'", npm/cli#9722); fixed
-      # in 12.0.1 (npm/cli#9740, released 2026-07-10) — verified live via
-      # `npm view npm version` that 12.0.1 is the current `latest` dist-tag.
+      # in 12.0.1 (npm/cli#9740, released 2026-07-10). 12.2.3 was npm's `latest`
+      # dist-tag on 2026-11-27 (`npm view npm version`).
       - name: Install npm for trusted publishing
         if: steps.npm_check.outputs.already_published != 'true'
-        run: npm install -g npm@12.0.1
+        run: npm install -g npm@12.2.3
       - name: Publish to npm (trusted publishing + provenance)
         if: steps.npm_check.outputs.already_published != 'true'
         run: npm publish --provenance --access public
       # Runs after npm publish so a failed publish never leaves a GitHub Release
       # pointing at a version that isn't on npm.
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@718ea10b132b3b2eba29c1007bb80653f286566b # v3.0.1
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           files: mal-mcp.mcpb
           body_path: RELEASE_NOTES.md
@@ -129,25 +136,26 @@ jobs:
           # new version's mcp-publisher_linux_amd64.tar.gz from
           # https://github.com/modelcontextprotocol/registry/releases, `sha256sum`
           # it, and update both constants below.
-          MCP_PUBLISHER_VERSION="v1.8.0"
-          MCP_PUBLISHER_SHA256="1370446bbe74d562608e8005a6ccce02d146a661fbd78674e11cc70b9618d6cf"
+          MCP_PUBLISHER_VERSION="v1.8.16"
+          MCP_PUBLISHER_SHA256="6e2f799550cf843c6fd3350498d56cc49be3dc0af1e6237eb0e6435c7a9d5c05"
           curl -sL -o mcp-publisher.tar.gz "https://github.com/modelcontextprotocol/registry/releases/download/${MCP_PUBLISHER_VERSION}/mcp-publisher_linux_amd64.tar.gz"
           echo "${MCP_PUBLISHER_SHA256}  mcp-publisher.tar.gz" | sha256sum -c -
           tar xzf mcp-publisher.tar.gz mcp-publisher
       # npm accepts a publish before it serves it ("may take a few minutes to become
       # available"), and the registry looks up this exact version on npm: for v0.11.0 it
-      # looked 20s after the publish, got a 404 and failed the job. Wait until npm serves
-      # it (up to 5 minutes) instead of racing. Also covers a re-run, where it's instant.
+      # looked 20s after the publish, got a 404 and failed the job; anilist-mcp-server's
+      # v0.11.1 was still not served after 2 min. Wait until npm serves it (up to 10 minutes)
+      # instead of racing. Also covers a re-run, where it's instant.
       - name: Wait for npm to serve this version
         run: |
           PKG_VERSION="$(node -p "require('./package.json').version")"
-          for _ in $(seq 1 30); do
+          for _ in $(seq 1 60); do
             if [ "$(npm view "mal-mcp@${PKG_VERSION}" version 2>/dev/null)" = "${PKG_VERSION}" ]; then
               exit 0
             fi
             sleep 10
           done
-          echo "::error::npm still doesn't serve mal-mcp@${PKG_VERSION} after 5 minutes"
+          echo "::error::npm still doesn't serve mal-mcp@${PKG_VERSION} after 10 minutes"
           exit 1
       - name: Authenticate to MCP Registry (GitHub OIDC)
         run: ./mcp-publisher login github-oidc

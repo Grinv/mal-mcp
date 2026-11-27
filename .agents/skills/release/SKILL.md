@@ -58,12 +58,17 @@ don't rely on the `preversion` hook alone to catch a skipped one:
    live 2026-07-29: a `git tag -f` without `-a` produced exactly this silent
    no-op.)
 
-The tag push (`v*`) runs the **Release** workflow: tag-matches-version gate (the
-tag must equal `v<package.json version>`) → `check:api` gate (15s per-request
-timeout) → build → test → pack `.mcpb` → `npm publish` (OIDC trusted publishing,
+The tag push (`v*`) runs the **Release** workflow. First the whole CI on the
+tagged commit (`ci.yml` via `workflow_call`: test matrix, lint, coverage, audit);
+its quality job builds `dist/` and packs the `.mcpb` as the `package` artifact.
+Then the publish job, which holds the write/OIDC permissions but installs and
+runs no dependency code (no `npm ci`, no build): it downloads that artifact →
+tag-matches-version gate (the tag must equal `v<package.json version>`) →
+`check:api` gate (15s per-request timeout; the script imports nothing) →
+`npm publish` (OIDC trusted publishing,
 with provenance — no token) → GitHub Release (after npm, so a failed publish
 never leaves a Release for a version that isn't on npm) → wait until npm actually
-serves the new version (up to 5 min; npm accepts a publish before it serves it, and
+serves the new version (up to 10 min; npm accepts a publish before it serves it, and
 the registry's npm lookup 404s in that gap, which failed the v0.11.0 release on
 its first attempt) → **publish to the official MCP Registry** (`mcp-publisher`,
 GitHub OIDC; the binary is pinned to an exact version + verified SHA-256 rather
