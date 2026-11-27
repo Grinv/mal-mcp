@@ -428,12 +428,14 @@ describe("login", { timeout: 10_000 }, () => {
     t.after(() => rmSync(storePath, { force: true }));
     const store = new TokenStore(storePath, silentLogger());
     const { promise: refreshAnswer, resolve: answerRefresh } = Promise.withResolvers<void>();
+    let refreshPosts = 0;
     installFetch(
       t,
       mockFetch(async (url, init) => {
         if (url.includes("/oauth2/token")) {
           const body = new URLSearchParams(String(init?.body ?? ""));
           if (body.get("grant_type") === "authorization_code") return jsonResponse(opts.loginReply);
+          refreshPosts += 1;
           await refreshAnswer;
           return opts.refreshReply();
         }
@@ -450,8 +452,13 @@ describe("login", { timeout: 10_000 }, () => {
     const state = new URL(authorizeUrl).searchParams.get("state")!;
     await client.submitRedirect(`http://localhost:${port}/callback?code=C&state=${state}`);
     answerRefresh();
-    await call;
-    return { client, persisted: JSON.parse(readFileSync(storePath, "utf8")) as TokenState };
+    const result = await call;
+    return {
+      client,
+      result,
+      refreshPosts,
+      persisted: JSON.parse(readFileSync(storePath, "utf8")) as TokenState,
+    };
   }
 
   test("a refresh that succeeds after a login completed doesn't overwrite it", async (t) => {
@@ -463,6 +470,19 @@ describe("login", { timeout: 10_000 }, () => {
     });
     assert.equal(persisted.accessToken, "A2");
     assert.equal(persisted.refreshToken, "R2");
+  });
+
+  // The replaced state's access token is used — even with no expiry given — rather than another
+  // refresh, which (before #state was the only source) re-sent the env token MAL had just rejected.
+  test("a rejected refresh after a login answers with the login's token, without refreshing again", async (t) => {
+    const { result, refreshPosts, persisted } = await raceLogin(t, {
+      env: { MAL_REFRESH_TOKEN: "R1" },
+      refreshReply: () => jsonResponse({ error: "invalid_grant" }, { status: 400 }),
+      loginReply: { access_token: "A2" },
+    });
+    assert.deepEqual(result, { id: 1, name: "me" });
+    assert.equal(refreshPosts, 1);
+    assert.equal(persisted.accessToken, "A2");
   });
 
   test("a rejected refresh keeps a login that stored no refresh token", async (t) => {
@@ -710,6 +730,31 @@ test("an already-cancelled call starts no refresh", async (t) => {
     (err: unknown) => err instanceof ApiError && err.code === "cancelled",
   );
   assert.equal(tokenPosts, 0);
+});
+
+// The env refresh token only seeds the state at start: a login that stored no refresh token must
+// not fall back to it later (it is spent or rejected), so an expired login needs a new login.
+test("a login without a refresh token never refreshes with the env one", async (t) => {
+  const storePath = tempStorePath("login-no-refresh");
+  rmSync(storePath, { force: true });
+  t.after(() => rmSync(storePath, { force: true }));
+  const store = new TokenStore(storePath, silentLogger());
+  store.save({ accessToken: "A2", refreshToken: "", expiresAt: 0 }); // what such a login leaves
+  let tokenPosts = 0;
+  installFetch(
+    t,
+    mockFetch((url) => {
+      if (url.includes("/oauth2/token")) tokenPosts += 1;
+      return jsonResponse({ error: "invalid_token" }, { status: 401 });
+    }),
+  );
+  const client = new MalClient(
+    loadConfig({ MAL_CLIENT_ID: "cid", MAL_REFRESH_TOKEN: "R1-env" }),
+    silentLogger(),
+    store,
+  );
+  await assert.rejects(() => client.getMyUserInfo());
+  assert.equal(tokenPosts, 0, "the env refresh token was not used");
 });
 
 describe("token store shared by several server processes", () => {

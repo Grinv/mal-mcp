@@ -62,13 +62,14 @@ export class MalAuthManager {
   readonly #auth: Config["auth"];
   readonly #logger: Logger;
   readonly #store: TokenStore | undefined;
+  // The one source of truth for the tokens: env credentials only seed it (when the store has
+  // none), and nothing is ever mixed in from outside it later. #state is only ever replaced,
+  // never mutated, so "replaced while a request was in flight" is an identity check.
   #state: TokenState;
   // The refresh token the store held when we last read or wrote it. Several server processes (one
   // per MCP client) can share one token file; a different value there means another process has
   // rotated the token since, and ours is now spent.
   #storeRefreshToken: string | undefined;
-  // A refresh token MAL rejected. Never offered again, even though the env copy is still set.
-  #rejectedRefreshToken: string | undefined;
   // Single-flight: dedupe concurrent refreshes so parallel 401s don't each spend
   // the (rotating) refresh token and clobber each other.
   #refreshing: Promise<string> | undefined;
@@ -125,16 +126,17 @@ export class MalAuthManager {
     if (!this.#hasFreshAccessToken() && !this.#canRefresh()) this.#adoptStoreUpdate();
   }
 
-  // Can we silently refresh? A client id plus a refresh token (from the live
-  // state — e.g. just saved by login — or from env). The client secret is
-  // optional (public PKCE client).
+  // Can we silently refresh? A client id plus the state's own refresh token. The client secret
+  // is optional (public PKCE client).
   #canRefresh(): boolean {
     return Boolean(this.#auth.clientId && this.#refreshToken());
   }
 
+  /** The state's refresh token, never the env one: a login without a refresh token (or a token
+   *  MAL rejected, cleared from the state) must not fall back to an env copy MAL already spent
+   *  or rejected. The env token only seeds #state at start. */
   #refreshToken(): string | undefined {
-    const token = this.#state.refreshToken || this.#auth.refreshToken;
-    return token && token !== this.#rejectedRefreshToken ? token : undefined;
+    return this.#state.refreshToken || undefined;
   }
 
   #hasFreshAccessToken(): boolean {
@@ -221,9 +223,7 @@ export class MalAuthManager {
     // Another process sharing the store may have refreshed already; its token is as good as ours.
     if (this.#adoptStoreUpdate() && this.#hasFreshAccessToken()) return this.#state.accessToken;
     const refreshToken = this.#refreshToken();
-    // #state is only ever replaced, never mutated, so a different object later means a login or
-    // another refresh landed while this request was in flight (compared by identity: a token
-    // comparison would fall back to the env MAL_REFRESH_TOKEN for a login that stored none).
+    // A different #state object later means a login or another refresh landed meanwhile.
     const before = this.#state;
     if (!this.#auth.clientId || !refreshToken) {
       throw new ApiError({
@@ -259,13 +259,12 @@ export class MalAuthManager {
           return this.#hasFreshAccessToken() ? this.#state.accessToken : this.#doRefresh(true);
         }
         // A login (or another refresh) that finished while this request was in flight already
-        // replaced the token MAL just rejected: that one is good, so keep it.
-        if (this.#state !== before) {
-          return this.#hasFreshAccessToken() ? this.#state.accessToken : this.#doRefresh(true);
-        }
+        // replaced the token MAL just rejected: that state is newer, so use its access token
+        // (just obtained, even with no expiry given) rather than start another refresh.
+        if (this.#state !== before) return this.#state.accessToken || this.#doRefresh(true);
         // Drop the dead token so the next personal-list call fails fast with the same advice
-        // instead of replaying this exchange against MAL every time.
-        this.#rejectedRefreshToken = refreshToken;
+        // instead of replaying this exchange against MAL every time (nothing re-supplies it:
+        // #refreshToken reads only the state).
         this.#state = { ...this.#state, accessToken: "", refreshToken: "", expiresAt: 0 };
         this.#persist();
         throw new ApiError({
@@ -442,7 +441,6 @@ export class MalAuthManager {
       refreshToken: res.refresh_token ?? "",
       expiresAt: Date.now() + (res.expires_in ?? 0) * 1000,
     };
-    this.#rejectedRefreshToken = undefined;
     const warning = this.#persist();
     // A newer login_mal may have started while this exchange was in flight. The token is good
     // either way, but that login's listener and verifier are not ours to close.

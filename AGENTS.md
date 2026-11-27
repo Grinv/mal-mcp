@@ -322,14 +322,14 @@ singleflight and mal test files)
 **Refresh token verdict** (malAuth.ts `isDeadRefreshToken`; the last row is
 mal.test.ts's "keeps the new login")
 
-| MAL answers                                                      | Outcome                                                                                                                                     |
-| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `invalid_grant` (RFC 6749)                                       | dead: cleared once, `refresh_token_rejected` hint                                                                                           |
-| `401 invalid_request` (MAL's real reply)                         | dead, as above                                                                                                                              |
-| `400 invalid_request` (any malformed request)                    | not dead: kept                                                                                                                              |
-| `401 invalid_client` (a wrong `MAL_CLIENT_ID`)                   | not dead: kept; the agent is told to fix `MAL_CLIENT_ID` (`client_id_rejected`), not to log in again                                        |
-| 5xx, network, `bad_response` (a timeout is the same outage path) | not dead: kept                                                                                                                              |
-| a login or refresh finished while it was in flight               | the newer state wins, whether this one succeeded or was rejected — compared by identity, so a login that stored no refresh token counts too |
+| MAL answers                                                      | Outcome                                                                                              |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `invalid_grant` (RFC 6749)                                       | dead: cleared once, `refresh_token_rejected` hint                                                    |
+| `401 invalid_request` (MAL's real reply)                         | dead, as above                                                                                       |
+| `400 invalid_request` (any malformed request)                    | not dead: kept                                                                                       |
+| `401 invalid_client` (a wrong `MAL_CLIENT_ID`)                   | not dead: kept; the agent is told to fix `MAL_CLIENT_ID` (`client_id_rejected`), not to log in again |
+| 5xx, network, `bad_response` (a timeout is the same outage path) | not dead: kept                                                                                       |
+| a login or refresh finished while it was in flight               | the newer state wins, whether this one succeeded or was rejected (see Token state)                   |
 
 **Hints — derived from facts** (result.ts `HINTS`; a hint is attached by
 `withHint()` or implied by an error's facts, never hand-built per endpoint)
@@ -342,6 +342,18 @@ mal.test.ts's "keeps the new login")
 | Tenrai's outage with no `MAL_CLIENT_ID` set                                                                                  | `client_id_would_help`                                                 |
 | a dead refresh token                                                                                                         | `refresh_token_rejected`, instead of the general advice                |
 | the same reply from a request that carried no Client ID                                                                      | no Client ID hint                                                      |
+
+**Token state** (malAuth.ts `#state`: the one source of truth for the tokens)
+
+| Case                                                   | Outcome                                                                                  |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| start, no token in the store                           | `#state` seeded from `MAL_ACCESS_TOKEN`/`MAL_REFRESH_TOKEN`, once                        |
+| start, a token in the store                            | the store wins                                                                           |
+| refreshing                                             | with the state's refresh token only — never the env copy                                 |
+| a login whose response carried no refresh token        | can't refresh; once its access token expires, log in again (the env token is not reused) |
+| a dead-token verdict                                   | the state's tokens cleared and persisted; nothing re-supplies them                       |
+| the state replaced while a refresh was in flight       | the newer state wins; its access token answers, no second refresh                        |
+| another process saved a newer pair to the shared store | adopted before refreshing, and after a dead-token verdict                                |
 
 **Logs** (stderr; the logger redacts)
 
