@@ -40,6 +40,7 @@ import {
   rawMangaFullSchema,
   rawPaginationSchema,
   rawCharacterSchema,
+  RECOMMENDATION_CAP,
   rawRecommendationSchema,
   rawRecentRecommendationSchema,
   rawReviewSchema,
@@ -101,8 +102,9 @@ const MANGA_LIST = listOf(rawMangaSchema);
 const ANIME_FULL = itemOf(rawAnimeFullSchema);
 const MANGA_FULL = itemOf(rawMangaFullSchema);
 const CHARACTERS = itemOf(lenientArray(rawCharacterSchema, { floor: true }));
-// summarizeRecommendations shows the first 25.
-const RECOMMENDATIONS = itemOf(lenientArray(rawRecommendationSchema, { floor: true, shown: 25 }));
+const RECOMMENDATIONS = itemOf(
+  lenientArray(rawRecommendationSchema, { floor: true, shown: RECOMMENDATION_CAP }),
+);
 const RECENT_RECOMMENDATIONS = listOf(rawRecentRecommendationSchema);
 const EPISODES = listOf(rawEpisodeSchema);
 const VIDEOS = itemOf(rawAnimeVideosSchema);

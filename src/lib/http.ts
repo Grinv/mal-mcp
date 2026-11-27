@@ -67,8 +67,8 @@ export class HttpClient {
       this.#opts.logger.warn(err instanceof Error ? err.message : String(err));
       throw err;
     }
-    if (seen.dropped)
-      this.#opts.logger.warn(`left out ${seen.dropped} malformed entries of ${path}`);
+    const left = (seen.dropped ?? 0) + (seen.unshownDrops ?? 0);
+    if (left) this.#opts.logger.warn(`left out ${left} malformed entries of ${path}`);
     note(seen);
     return data;
   }
@@ -166,7 +166,12 @@ export class HttpClient {
         return JSON.parse(text) as unknown;
       } catch (err) {
         // Logged here for the same reason as a schema mismatch (requestJson).
-        this.#opts.logger.warn(`Upstream returned invalid JSON for ${url}: ${text.slice(0, 200)}`);
+        // Size and kind only, never the text: a body cut anywhere can hold a credential that
+        // redact() no longer recognizes (a token without its closing quote).
+        const kind = text.trimStart().startsWith("<") ? ", HTML" : "";
+        this.#opts.logger.warn(
+          `Upstream returned invalid JSON for ${url} (${text.length} bytes${kind})`,
+        );
         throw new ApiError({
           code: "bad_response",
           message: "Upstream returned invalid JSON",

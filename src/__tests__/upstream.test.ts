@@ -90,6 +90,16 @@ test("lenientArray notes only drops the shaper would have shown", () => {
     return notes;
   };
   const three = [{ mal_id: 1 }, { mal_id: 2 }, { mal_id: "bad" }];
-  assert.deepEqual(notesOf(lenientArray(item, { shown: 2 }), three), {});
+  // Not news to the agent (no `dropped`), still drift for the operator log (`unshownDrops`).
+  assert.deepEqual(notesOf(lenientArray(item, { shown: 2 }), three), { unshownDrops: 1 });
   assert.deepEqual(notesOf(lenientArray(item, { shown: 3 }), three), { dropped: 1 });
+});
+
+// One element, malformed, is a bad entry, not systematic drift: noted, not a failed response.
+test("lenientArray floor leaves a lone malformed element to a noted drop", () => {
+  const list = z.looseObject({ data: lenientArray(item, { floor: true }) });
+  const notes: CallNotes = {};
+  const out = callNotes.run(notes, () => parseUpstream(list, { data: [{ mal_id: "1" }] }, "anime"));
+  assert.deepEqual(out, { data: [] });
+  assert.deepEqual(notes, { dropped: 1 });
 });

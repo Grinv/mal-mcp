@@ -1,5 +1,5 @@
 {
-  "_note": "Real MyAnimeList responses, captured 2026-11-27 with dummy credentials (garbage tokens/codes; no real token or Client ID appears). Re-capture when MAL changes; see mal-recorded.test.ts.",
+  "_note": "Real MyAnimeList responses, captured 2026-11-27 with dummy credentials (garbage tokens/codes; no real token or Client ID appears). MAL's 401 invalid_request for a dead refresh token was first observed 2026-11-22 and still holds. Used by mal.test.ts ('recorded MAL responses') and officialReads.test.ts; re-capture when MAL changes.",
   "responses": {
     "token-refresh-garbage": {
       "status": 401,

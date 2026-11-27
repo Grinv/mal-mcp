@@ -416,6 +416,10 @@ export function summarizeCharacters(
   };
 }
 
+/** How many recommendations summarizeRecommendations shows (and its input schema notes drops
+ *  among, tenrai.ts). */
+export const RECOMMENDATION_CAP = 25;
+
 export const rawRecommendationSchema = z.looseObject({
   entry: z.looseObject({ mal_id: id(), title: str(), url: str() }),
   votes: count(),
@@ -428,12 +432,14 @@ export function summarizeRecommendations(
   return {
     // Capped after malformed entries were dropped (at the boundary), so bad leading items can't
     // crowd out valid ones.
-    recommendations: data.slice(0, 25).map((r): Out<typeof recommendationEntrySchema> => ({
-      mal_id: r.entry.mal_id,
-      title: r.entry.title,
-      votes: r.votes,
-      url: r.entry.url,
-    })),
+    recommendations: data
+      .slice(0, RECOMMENDATION_CAP)
+      .map((r): Out<typeof recommendationEntrySchema> => ({
+        mal_id: r.entry.mal_id,
+        title: r.entry.title,
+        votes: r.votes,
+        url: r.entry.url,
+      })),
   };
 }
 
@@ -1043,7 +1049,7 @@ export function summarizeStack(s: RawStackFull): Out<typeof stackDetailSchema> {
   return {
     ...summarizeStackSummary(s),
     entries: nonEmpty(
-      s.entries?.map((e): Out<typeof stackEntrySchema> => ({
+      s.entries.map((e): Out<typeof stackEntrySchema> => ({
         mal_id: e.mal_id,
         position: e.position,
         title: e.title,

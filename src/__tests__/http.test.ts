@@ -4,6 +4,8 @@ import { z } from "zod";
 import { HttpClient } from "../lib/http.ts";
 import { ApiError } from "../lib/errors.ts";
 import { callSignal } from "../lib/cancel.ts";
+import { callNotes, type CallNotes } from "../lib/notes.ts";
+import { lenientArray } from "../lib/upstream.ts";
 import { recordingLogger, silentLogger, jsonResponse, mockFetch, installFetch } from "./helpers.ts";
 
 const any = { schema: z.unknown() };
@@ -350,4 +352,40 @@ test("a body that fails its schema is logged with its path and fields", async (t
     (err: unknown) => err instanceof ApiError && err.code === "bad_response",
   );
   assert.ok(logger.lines.some((l) => l.includes("anime/1") && l.includes("score")));
+});
+
+// A body cut anywhere can hold a credential redact() no longer recognizes (a token without its
+// closing quote), so invalid JSON is logged by size and kind, never by its text.
+test("an invalid-JSON body is logged without its text", async (t) => {
+  installFetch(
+    t,
+    mockFetch(
+      () =>
+        new Response('{"token_type":"Bearer","access_token":"SECRET-TOKEN-VALUE', { status: 200 }),
+    ),
+  );
+  const logger = recordingLogger();
+  const http = new HttpClient({ baseUrl: "https://example.test/api", logger });
+  await assert.rejects(http.getJson("token", { schema: z.unknown() }));
+  assert.ok(logger.lines.some((l) => l.includes("invalid JSON")));
+  assert.ok(!logger.lines.some((l) => l.includes("SECRET-TOKEN")), "no body text in the log");
+});
+
+// Drops the shaper would cut anyway aren't news to the agent (no notice), but they are still
+// drift for whoever runs the server: logged.
+test("drops past `shown` are logged for the operator but not noted for the agent", async (t) => {
+  installFetch(
+    t,
+    mockFetch(() => jsonResponse({ data: [{ id: 1 }, { id: "bad" }] })),
+  );
+  const logger = recordingLogger();
+  const http = new HttpClient({ baseUrl: "https://example.test/api", logger });
+  const notes: CallNotes = {};
+  await callNotes.run(notes, () =>
+    http.getJson("list", {
+      schema: z.looseObject({ data: lenientArray(z.looseObject({ id: z.int() }), { shown: 1 }) }),
+    }),
+  );
+  assert.equal(notes.dropped, undefined);
+  assert.ok(logger.lines.some((l) => l.includes("left out 1 malformed entries of list")));
 });

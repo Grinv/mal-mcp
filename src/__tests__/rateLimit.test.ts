@@ -78,8 +78,9 @@ test("a waiter cancelled in the queue gives its turn away unused", async () => {
   assert.ok(Date.now() - abortedAt < 50, `the cancelled wait took ${Date.now() - abortedAt}ms`);
   const start = Date.now();
   await limiter.acquire();
+  // ~170ms expected; a second full interval would be ~370ms, so 300ms separates them on a slow CI.
   assert.ok(
-    Date.now() - start < 190,
+    Date.now() - start < 300,
     `no extra interval for the unused turn, got ${Date.now() - start}ms`,
   );
 });

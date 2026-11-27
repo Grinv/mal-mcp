@@ -7,6 +7,7 @@ import { z } from "zod";
 import { HttpClient } from "../lib/http.ts";
 import { formBody } from "./httpClients.ts";
 import { ApiError } from "../lib/errors.ts";
+import { callSignal, raceAbort } from "../lib/cancel.ts";
 import { TokenStore, type TokenState } from "../lib/tokenStore.ts";
 import {
   buildAuthorizeUrl,
@@ -37,9 +38,16 @@ function errMsg(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-// OAuth `error` codes that mean the refresh token itself is dead (see #doRefresh): RFC 6749's
-// `invalid_grant`, and the `invalid_request` MAL actually sends for one.
-const DEAD_REFRESH_TOKEN = new Set(["invalid_grant", "invalid_request"]);
+/** Whether a token-endpoint error says the refresh token itself is dead (see #doRefresh): RFC
+ *  6749's `invalid_grant`, or what MAL actually sends for one — `401 invalid_request`. MAL also
+ *  answers any malformed request with `400 invalid_request` (fixtures/mal-live.json), which says
+ *  nothing about the token, so for that code the status decides. */
+function isDeadRefreshToken(err: ApiError): boolean {
+  return (
+    err.upstreamError === "invalid_grant" ||
+    (err.upstreamError === "invalid_request" && err.status === 401)
+  );
+}
 
 // A token request is never abandoned on a cancel (lib/http.ts), but a timeout still ends it — and
 // MAL may already have rotated the refresh token by then, leaving the stored one spent. A slow
@@ -197,7 +205,9 @@ export class MalAuthManager {
     this.#refreshing ??= this.#doRefresh().finally(() => {
       this.#refreshing = undefined;
     });
-    return this.#refreshing;
+    // The refresh itself always runs to its end (a POST; others may wait on it too), but a
+    // caller that cancelled stops waiting for it.
+    return raceAbort(this.#refreshing, callSignal.getStore());
   }
 
   async #doRefresh(retried = false): Promise<string> {
@@ -236,7 +246,7 @@ export class MalAuthManager {
       // nothing about the token, and discarding it would log the user out: an outage (a 5xx, a
       // dropped connection, a 200 whose body isn't a token) or `invalid_client` (a wrong
       // MAL_CLIENT_ID — fix the env var and the stored token still works).
-      if (err instanceof ApiError && DEAD_REFRESH_TOKEN.has(err.upstreamError ?? "")) {
+      if (err instanceof ApiError && isDeadRefreshToken(err)) {
         // MAL rotates the refresh token on every use, so another process that spent this same
         // token a moment earlier makes ours fail. If it saved the new pair, carry on with that;
         // wiping the store here would log that other process out as well.

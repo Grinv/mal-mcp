@@ -11,6 +11,9 @@ export interface CallNotes {
   fallback?: boolean;
   /** Malformed upstream entries left out of the result. */
   dropped?: number;
+  /** Malformed entries the shaper would have cut anyway: not news to the agent (no notice), but
+   *  still drift for whoever runs the server (HttpClient logs them). */
+  unshownDrops?: number;
 }
 
 export const callNotes = new AsyncLocalStorage<CallNotes>();
@@ -20,6 +23,7 @@ export function mergeNotes(into: CallNotes, n: CallNotes): void {
   if (n.staleAgeMs !== undefined) into.staleAgeMs = Math.max(into.staleAgeMs ?? 0, n.staleAgeMs);
   if (n.fallback) into.fallback = true;
   if (n.dropped) into.dropped = (into.dropped ?? 0) + n.dropped;
+  if (n.unshownDrops) into.unshownDrops = (into.unshownDrops ?? 0) + n.unshownDrops;
 }
 
 /** Record `n` on the current call, if there is one. */

@@ -691,6 +691,45 @@ test("MAL's own 401 invalid_request for a dead refresh token clears it once", as
   }
 });
 
+// The refresh itself runs to its end (a POST, shared by every waiting call), but a caller that
+// cancelled stops waiting for it at once instead of for up to TOKEN_TIMEOUT_MS.
+test("a cancelled call stops waiting for a slow refresh, which still completes", async (t) => {
+  const storePath = tempStorePath("refresh-cancel-wait");
+  rmSync(storePath, { force: true });
+  const store = new TokenStore(storePath, silentLogger());
+  store.save({ accessToken: "old", refreshToken: "R1", expiresAt: 0 });
+  const { promise: answer, resolve: release } = Promise.withResolvers<void>();
+  installFetch(
+    t,
+    mockFetch(async (url) => {
+      if (url.includes("/oauth2/token")) {
+        await answer;
+        return jsonResponse({ access_token: "A2", refresh_token: "R2", expires_in: 3600 });
+      }
+      return jsonResponse({ id: 1, name: "me" });
+    }),
+  );
+  try {
+    const client = new MalClient(loadConfig({ MAL_CLIENT_ID: "cid" }), silentLogger(), store);
+    const call = new AbortController();
+    const pending = callSignal.run(call.signal, () => client.getMyUserInfo());
+    await new Promise((r) => setTimeout(r, 10));
+    const abortedAt = Date.now();
+    call.abort();
+    await assert.rejects(
+      pending,
+      (err: unknown) => err instanceof ApiError && err.code === "cancelled",
+    );
+    assert.ok(Date.now() - abortedAt < 50, "released at once");
+    release();
+    await new Promise((r) => setTimeout(r, 20));
+    const persisted = JSON.parse(readFileSync(storePath, "utf8")) as TokenState;
+    assert.equal(persisted.refreshToken, "R2", "the refresh still completed and was stored");
+  } finally {
+    rmSync(storePath, { force: true });
+  }
+});
+
 describe("token store shared by several server processes", () => {
   // Each MCP client runs its own server process, and they all share one token file. MAL rotates
   // the refresh token on every use, so a process still holding the old one is holding a dead one.
@@ -1184,6 +1223,14 @@ describe("recorded MAL responses", () => {
 
   test("a wrong Client ID (MAL's real 401 invalid_client) keeps the refresh token", async (t) => {
     const { err, stored } = await refreshWith(t, "token-refresh-wrong-client");
+    assert.ok(err instanceof ApiError && err.hint !== "refresh_token_rejected");
+    assert.equal(stored, "R");
+  });
+
+  // MAL's generic "malformed request" shares the code `invalid_request` but answers 400: it says
+  // nothing about the token, so the token stays.
+  test("MAL's 400 invalid_request (a malformed request) keeps the refresh token", async (t) => {
+    const { err, stored } = await refreshWith(t, "token-code-garbage");
     assert.ok(err instanceof ApiError && err.hint !== "refresh_token_rejected");
     assert.equal(stored, "R");
   });

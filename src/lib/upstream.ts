@@ -23,13 +23,14 @@ export function opt<T extends z.ZodType>(schema: T) {
 }
 
 interface LenientOptions {
-  /** A response's own list (`data`): if every element is malformed, that's systematic drift, not
-   *  a few bad entries — fail the response (bad_response, so the fallback or a cached copy can
+  /** A response's own list (`data`): if every element of several is malformed, that's systematic
+   *  drift, not a few bad entries — fail the response (bad_response, so the fallback or a cached copy can
    *  cover it) instead of answering an empty list. Not for nested lists, where one bad genre
    *  must not cost its entry. */
   floor?: boolean;
   /** How many kept elements the shaper shows (it cuts the rest): a drop past that point loses
-   *  the agent nothing, so it isn't noted. The output is not cut here. */
+   *  the agent nothing, so it isn't noted for the agent (only logged). The output is not cut
+   *  here. */
   shown?: number;
 }
 
@@ -46,22 +47,26 @@ export function lenientArray<T extends z.ZodType>(
   return z.array(z.unknown()).transform((items, ctx) => {
     const kept: z.output<T>[] = [];
     let dropped = 0;
+    let unshownDrops = 0;
     for (const element of items) {
       const own: CallNotes = {};
       const result = callNotes.run(own, () => item.safeParse(element));
       const visible = kept.length < shown;
       if (!result.success) {
         if (visible) dropped += 1;
+        else unshownDrops += 1;
         continue;
       }
       kept.push(result.data);
-      if (visible) note(own);
+      note(visible ? own : { unshownDrops: (own.dropped ?? 0) + (own.unshownDrops ?? 0) });
     }
-    if (floor && items.length > 0 && kept.length === 0) {
+    // More than one element, all malformed: drift. A lone bad entry is just a bad entry.
+    if (floor && items.length > 1 && kept.length === 0) {
       ctx.addIssue({ code: "custom", message: `all ${items.length} elements are malformed` });
       return z.NEVER;
     }
-    if (dropped) note({ dropped });
+    if (dropped || unshownDrops)
+      note({ dropped: dropped || undefined, unshownDrops: unshownDrops || undefined });
     return kept;
   }) as unknown as z.ZodType<z.output<T>[], z.input<T>[]>;
 }
