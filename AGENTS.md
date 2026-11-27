@@ -346,16 +346,16 @@ mal.test.ts's "keeps the new login")
 
 **Token state** (malAuth.ts `#state`: the one source of truth for the tokens)
 
-| Case                                                               | Outcome                                                                                             |
-| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
-| start, no token in the store                                       | `#state` seeded from `MAL_ACCESS_TOKEN`/`MAL_REFRESH_TOKEN`, once                                   |
-| start, a token in the store                                        | the store wins                                                                                      |
-| refreshing                                                         | with the state's refresh token only — never the env copy                                            |
-| a login whose response carried no refresh token                    | can't refresh; once its access token expires, log in again (the env token is not reused)            |
-| a dead-token verdict                                               | the state's tokens cleared and persisted; nothing re-supplies them                                  |
-| restart with a `MAL_REFRESH_TOKEN` this store already started from | not seeded again (single-use: spent or rejected, whatever happened since); a different env token is |
-| the state replaced while a refresh was in flight                   | the newer state wins; its access token answers, no second refresh                                   |
-| another process saved a newer pair to the shared store             | adopted before refreshing, and after a dead-token verdict                                           |
+| Case                                                   | Outcome                                                                                                     |
+| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| start, no token in the store                           | `#state` seeded from `MAL_ACCESS_TOKEN`/`MAL_REFRESH_TOKEN`, once                                           |
+| start, a token in the store                            | the store wins                                                                                              |
+| refreshing                                             | with the state's refresh token only — never the env copy                                                    |
+| a login whose response carried no refresh token        | can't refresh; once its access token expires, log in again (the env token is not reused)                    |
+| a dead-token verdict                                   | the state's tokens cleared and persisted; nothing re-supplies them                                          |
+| restart after MAL rejected the env `MAL_REFRESH_TOKEN` | tried once more (the emptied store counts as absent): one request, the same `refresh_token_rejected` advice |
+| the state replaced while a refresh was in flight       | the newer state wins; its access token answers, no second refresh                                           |
+| another process saved a newer pair to the shared store | adopted before refreshing, and after a dead-token verdict                                                   |
 
 **Logs** (stderr; the logger redacts)
 

@@ -70,8 +70,6 @@ export class MalAuthManager {
   // per MCP client) can share one token file; a different value there means another process has
   // rotated the token since, and ours is now spent.
   #storeRefreshToken: string | undefined;
-  // Carried through every save (TokenState.usedEnvRefreshToken): the env refresh token is single-use.
-  #usedEnvRefreshToken: string | undefined;
   // Single-flight: dedupe concurrent refreshes so parallel 401s don't each spend
   // the (rotating) refresh token and clobber each other.
   #refreshing: Promise<string> | undefined;
@@ -101,19 +99,15 @@ export class MalAuthManager {
     this.#oauthPort = config.oauthPort;
 
     // A store holding no token at all (what a rejected refresh leaves behind) counts as absent, so
-    // credentials set in the env afterwards are used instead of being shadowed by it — but not an
-    // env refresh token this store already started from: used once, it is spent or rejected.
+    // credentials set in the env afterwards are used instead of being shadowed by it. An env token
+    // MAL already rejected is then tried once more per start: one request, the same advice
+    // (run login_mal), nothing lost — cheaper than remembering spent tokens across processes.
     const loaded = store?.load();
     const stored = loaded && (loaded.accessToken || loaded.refreshToken) ? loaded : undefined;
     this.#storeRefreshToken = loaded?.refreshToken;
-    this.#usedEnvRefreshToken = loaded?.usedEnvRefreshToken;
-    const envRefresh = this.#auth.refreshToken;
-    const seed =
-      !stored && envRefresh && envRefresh !== this.#usedEnvRefreshToken ? envRefresh : "";
-    if (seed) this.#usedEnvRefreshToken = seed;
     this.#state = stored ?? {
       accessToken: this.#auth.accessToken ?? "",
-      refreshToken: seed,
+      refreshToken: this.#auth.refreshToken ?? "",
       // Unknown expiry for an env-provided token: trust it until a 401.
       expiresAt: this.#auth.accessToken ? Number.POSITIVE_INFINITY : 0,
     };
@@ -158,7 +152,6 @@ export class MalAuthManager {
     if (!stored?.refreshToken || stored.refreshToken === this.#storeRefreshToken) return false;
     this.#state = stored;
     this.#storeRefreshToken = stored.refreshToken;
-    this.#usedEnvRefreshToken = stored.usedEnvRefreshToken ?? this.#usedEnvRefreshToken;
     return true;
   }
 
@@ -168,7 +161,7 @@ export class MalAuthManager {
   #persist(): string | undefined {
     if (!this.#store) return undefined;
     try {
-      this.#store.save({ ...this.#state, usedEnvRefreshToken: this.#usedEnvRefreshToken });
+      this.#store.save(this.#state);
       this.#storeRefreshToken = this.#state.refreshToken;
       return undefined;
     } catch (err) {

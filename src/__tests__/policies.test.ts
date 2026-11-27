@@ -258,11 +258,9 @@ test("logs: the size, kind and cause-chain rows", async (t) => {
 test("logs: a credential escaped inside a JSON string is masked", () => {
   const quoted = String.raw`{"message":"{\"refresh_token\":\"R-secret\"}"}`;
   assert.ok(!redact(quoted).includes("R-secret"));
-  // Quoted once more (a logger stringifying a message that holds an escaped body).
-  const twice = JSON.stringify({
-    m: JSON.stringify({ m: JSON.stringify({ access_token: "A-secret" }) }),
-  });
-  assert.ok(!redact(twice).includes("A-secret"));
+  // An escape inside the value (an escaped slash, as PHP writes `/`) doesn't end it early.
+  const slash = JSON.stringify({ m: String.raw`{"refresh_token":"R\/sec-tail"}` });
+  assert.ok(!redact(slash).includes("sec-tail"));
   // Masking never runs past the value: what follows a cut or backslash-ending value is kept.
   const cut = JSON.stringify({ m: 'x {"access_token":"A-sec', status: 401, path: "/v2/users/@me" });
   assert.match(redact(cut), /"status":401,"path":"\/v2\/users\/@me"/);
@@ -271,6 +269,19 @@ test("logs: a credential escaped inside a JSON string is masked", () => {
   });
   assert.doesNotThrow(() => JSON.parse(JSON.parse(redact(backslash)).m), "still valid JSON");
   assert.ok(!redact(backslash).includes("R-sec"));
+});
+
+// Redacted before it is cut: a token across the 500-char cap would no longer match a pattern.
+test("logs: an error message is redacted before it is cut", async (t) => {
+  const message = "x".repeat(470) + '{"access_token":"A-secret-across-the-cut"}';
+  installFetch(
+    t,
+    mockFetch(() => jsonResponse({ message }, { status: 400 })),
+  );
+  const http = new HttpClient({ baseUrl: "http://x.test", logger: silentLogger(), retries: 0 });
+  const err = await http.getJson("p", { schema: z.unknown() }).catch((e: unknown) => e as ApiError);
+  assert.ok(!(err as ApiError).message.includes("A-secret"), "the logged message");
+  assert.ok(!(err as ApiError).upstreamReason?.includes("A-secret"), "the reason shown");
 });
 
 // Hints come from facts: which credential the request carried plus MAL's reply (recorded). A
@@ -335,41 +346,35 @@ test("hints: each row of the policy table", async (t) => {
   );
 });
 
-// The env token only seeds a start; the one MAL rejected doesn't seed the next start either (each
-// MCP client spawns its own process, so it would be replayed against MAL on every one).
-test("token state: an env refresh token is single-use across restarts and logins", async (t) => {
+// A rejected env token is cleared for the rest of the process, and tried once more on the next
+// start (the emptied store counts as absent): one request, the same advice, nothing lost.
+test("token state: an env refresh token MAL rejected is tried once per start", async (t) => {
   const storePath = join(tmpdir(), `mal-mcp-policy-${randomUUID()}.json`);
   t.after(() => rmSync(storePath, { force: true }));
   let tokenPosts = 0;
   installFetch(
     t,
     mockFetch((url) => {
-      if (!url.includes("/oauth2/token"))
+      if (!url.includes("/oauth2/token")) {
         return jsonResponse({ error: "invalid_token" }, { status: 401 });
+      }
       tokenPosts += 1;
       return real("token-refresh-garbage")();
     }),
   );
-  const start = (env: Record<string, string>) =>
+  const start = () =>
     new MalClient(
-      loadConfig({ MAL_CLIENT_ID: "cid", HTTP_RETRIES: "0", ...env }),
+      loadConfig({ MAL_CLIENT_ID: "cid", HTTP_RETRIES: "0", MAL_REFRESH_TOKEN: "R-env" }),
       silentLogger(),
       new TokenStore(storePath, silentLogger()),
     );
-  await assert.rejects(() => start({ MAL_REFRESH_TOKEN: "R-env" }).getMyUserInfo());
-  assert.equal(tokenPosts, 1);
-  await assert.rejects(() => start({ MAL_REFRESH_TOKEN: "R-env" }).getMyUserInfo());
-  assert.equal(tokenPosts, 1, "the rejected env token is not sent again after a restart");
-  assert.equal(start({ MAL_REFRESH_TOKEN: "R-env" }).isConfigured(), false);
-  // Single-use, not "last rejected": a later login whose own token dies doesn't revive it.
-  const store = new TokenStore(storePath, silentLogger());
-  store.save({ ...store.load()!, accessToken: "A2", refreshToken: "R2", expiresAt: 0 });
-  await assert.rejects(() => start({ MAL_REFRESH_TOKEN: "R-env" }).getMyUserInfo()); // R2 dies
-  assert.equal(tokenPosts, 2);
-  assert.equal(start({ MAL_REFRESH_TOKEN: "R-env" }).isConfigured(), false, "R-env not revived");
-  assert.equal(
-    start({ MAL_REFRESH_TOKEN: "R-new" }).isConfigured(),
-    true,
-    "a new env token is used",
-  );
+  const first = start();
+  await assert.rejects(() => first.getMyUserInfo());
+  await assert.rejects(() => first.getMyUserInfo());
+  assert.equal(tokenPosts, 1, "not again in the same process");
+  const err = await start()
+    .getMyUserInfo()
+    .catch((e: unknown) => e as ApiError);
+  assert.equal(tokenPosts, 2, "once more after a restart");
+  assert.equal((err as ApiError).hint, "refresh_token_rejected", "with the same advice");
 });

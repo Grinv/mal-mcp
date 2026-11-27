@@ -12,10 +12,6 @@ export interface TokenState {
   refreshToken: string;
   /** Epoch milliseconds at which the access token expires. */
   expiresAt: number;
-  /** The MAL_REFRESH_TOKEN this store's state started from. A refresh token is single-use (MAL
-   *  rotates or rejects it), so once used it is spent: a restart with the same env value must not
-   *  seed the state from it again (malAuth.ts). Spent, so harmless to keep. */
-  usedEnvRefreshToken?: string;
 }
 
 export class TokenStore {

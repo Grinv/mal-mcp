@@ -218,9 +218,9 @@ async function toHttpError(res: Response, credential?: Credential): Promise<ApiE
   }
   // Prefer the structured `message`; fall back to the raw body for non-JSON (logs only).
   const body = parseErrorBody(raw);
-  // Capped at 500 chars like the raw fallback (a `message` can be a stack dump), and the raw body
-  // redacted before it is cut: a credential cut in half no longer matches redact()'s patterns.
-  const reason = body?.message?.slice(0, 500) || undefined;
+  // Capped at 500 chars (a `message` can be a stack dump), always redacted before it is cut: a
+  // credential cut in half no longer matches redact()'s patterns, so nothing is cut unredacted.
+  const reason = body?.message ? redact(body.message).slice(0, 500) || undefined : undefined;
   const logged = reason ?? redact(raw).slice(0, 500);
   const retryAfter = parseRetryAfter(res.headers.get("retry-after"));
   return new ApiError({
