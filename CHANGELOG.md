@@ -42,6 +42,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Report a personal-list page with no data as an upstream error instead of an empty list.
 - Fall back to the official MAL API (or a recent cached copy) when every entry of a Tenrai list is malformed, instead of answering an empty list.
 - Show sub-minute episode durations from the official MAL API as seconds instead of "0 min per ep".
+- Say in `update_my_anime_status`/`update_my_manga_status` that marking an entry `completed` makes MyAnimeList fill in the full episode, chapter and volume counts, overriding any sent with it.
 - Describe `get_seasonal_anime`/`get_upcoming_season`'s `sort`: it defaults to descending, so pass `asc` to get the best `rank`/`popularity` first.
 - Return `get_anime_episodes`' episodes again: Tenrai now sends a null episode image, which made every episode fail its schema and the list come back empty.
 - Stop a cancelled tool call's Tenrai requests, retries and rate-limit queue wait, so it no longer delays the calls after it; a cancelled personal-list call also stops waiting for a token refresh, which still completes.

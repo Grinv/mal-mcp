@@ -128,7 +128,9 @@ export function registerMyListTools(server: McpServer, mal: MalClient, logger: L
       description:
         "Add or update an anime on the authenticated user's list (status, score, watched episodes, " +
         "dates). Creates the entry if absent; fields you omit are left unchanged on an existing " +
-        "entry. Provide at least one field besides anime_id. Requires a MyAnimeList login.",
+        "entry. Provide at least one field besides anime_id. Setting `completed` makes MAL fill " +
+        "in the anime's full episode count, overriding any num_watched_episodes sent with it; the " +
+        "returned status shows what MAL stored. Requires a MyAnimeList login.",
       inputSchema: z.strictObject({
         anime_id: malId,
         status: animeListStatus.optional(),
@@ -174,7 +176,9 @@ export function registerMyListTools(server: McpServer, mal: MalClient, logger: L
       description:
         "Add or update a manga on the authenticated user's list (status, score, chapters/volumes " +
         "read, dates). Creates the entry if absent; fields you omit are left unchanged on an existing " +
-        "entry. Provide at least one field besides manga_id. Requires a MyAnimeList login.",
+        "entry. Provide at least one field besides manga_id. Setting `completed` makes MAL fill " +
+        "in the manga's full chapter and volume counts, overriding any sent with it; the returned " +
+        "status shows what MAL stored. Requires a MyAnimeList login.",
       inputSchema: z.strictObject({
         manga_id: malId,
         status: mangaListStatus.optional(),
