@@ -3,7 +3,7 @@
 // uniform mapping of failures to ApiError. Every body is read through the caller's schema, so
 // nothing past this file sees an unchecked upstream value.
 import type { z } from "zod";
-import { ApiError, classifyStatus, parseUpstream } from "./errors.ts";
+import { ApiError, classifyStatus, parseUpstream, redact } from "./errors.ts";
 import { callSignal, cancelledError, delay, raceAbort } from "./cancel.ts";
 import { callNotes, note, type CallNotes } from "./notes.ts";
 import type { Logger } from "./logger.ts";
@@ -69,7 +69,7 @@ export class HttpClient {
     }
     const left = (seen.dropped ?? 0) + (seen.unshownDrops ?? 0);
     if (left) this.#opts.logger.warn(`left out ${left} malformed entries of ${path}`);
-    note({ ...seen, unshownDrops: undefined }); // the agent's record: only what it would see
+    note(seen);
     return data;
   }
 
@@ -80,8 +80,11 @@ export class HttpClient {
     // state the server has already applied by the time we'd abort: MAL rotates the refresh
     // token on every refresh, so an aborted token request would spend the old token and drop
     // the new one, logging the user out. A cancel never abandons those (a timeout still ends them).
-    const signal =
-      options.signal ?? ((options.method ?? "GET") === "GET" ? callSignal.getStore() : undefined);
+    const isGet = (options.method ?? "GET") === "GET";
+    // A non-GET is never abandoned once sent — but one whose call was cancelled before it went
+    // out isn't sent at all: it would change the user's data for a call nobody waits on.
+    if (!isGet && callSignal.getStore()?.aborted) throw cancelledError();
+    const signal = options.signal ?? (isGet ? callSignal.getStore() : undefined);
     options = { ...options, signal };
     const retries = options.retries ?? this.#opts.retries ?? 2;
     const timeoutMs = options.timeoutMs ?? this.#opts.timeoutMs ?? 15000;
@@ -211,8 +214,10 @@ async function toHttpError(res: Response): Promise<ApiError> {
   }
   // Prefer the structured `message`; fall back to the raw body for non-JSON (logs only).
   const body = parseErrorBody(raw);
-  const reason = body?.message || undefined;
-  const logged = reason ?? raw.slice(0, 500);
+  // Capped at 500 chars like the raw fallback (a `message` can be a stack dump), and the raw body
+  // redacted before it is cut: a credential cut in half no longer matches redact()'s patterns.
+  const reason = body?.message?.slice(0, 500) || undefined;
+  const logged = reason ?? redact(raw).slice(0, 500);
   const retryAfter = parseRetryAfter(res.headers.get("retry-after"));
   return new ApiError({
     code,

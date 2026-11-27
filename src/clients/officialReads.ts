@@ -126,7 +126,7 @@ const MANGA_PAGE = pageOf(officialMangaNodeSchema);
 // no recommendations comes back `recommendations: []` (checked live) — so a 200 without it is
 // a response we can't read (bad_response), not "no recommendations" or "no statistics".
 const RECOMMENDATIONS = z.looseObject({
-  recommendations: lenientArray(officialRecommendationEdgeSchema),
+  recommendations: lenientArray(officialRecommendationEdgeSchema, { floor: true }),
 });
 const STATISTICS = z.looseObject({ statistics: officialAnimeStatisticsSchema });
 

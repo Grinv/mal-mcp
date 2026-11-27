@@ -205,14 +205,12 @@ export class MalAuthManager {
     // A caller that already cancelled starts nothing (a refresh rotates the token).
     if (signal?.aborted) return Promise.reject(cancelledError());
     // Coalesce concurrent refreshes into one in-flight request.
-    if (!this.#refreshing) {
-      this.#refreshing = this.#doRefresh().finally(() => {
+    // Shared by every waiting call, so it runs under no caller's signal (lib/cancel.ts).
+    this.#refreshing ??= callSignal
+      .run(undefined, () => this.#doRefresh())
+      .finally(() => {
         this.#refreshing = undefined;
       });
-      // Its outcome reaches every caller still waiting; if all of them cancelled, nobody is, and
-      // a failure must not surface as an unhandled rejection.
-      this.#refreshing.catch(() => {});
-    }
     // The refresh itself always runs to its end (a POST; others may wait on it too), but a
     // caller that cancelled stops waiting for it.
     return raceAbort(this.#refreshing, signal);
@@ -222,6 +220,10 @@ export class MalAuthManager {
     // Another process sharing the store may have refreshed already; its token is as good as ours.
     if (this.#adoptStoreUpdate() && this.#hasFreshAccessToken()) return this.#state.accessToken;
     const refreshToken = this.#refreshToken();
+    // #state is only ever replaced, never mutated, so a different object later means a login or
+    // another refresh landed while this request was in flight (compared by identity: a token
+    // comparison would fall back to the env MAL_REFRESH_TOKEN for a login that stored none).
+    const before = this.#state;
     if (!this.#auth.clientId || !refreshToken) {
       throw new ApiError({
         code: "unauthorized",
@@ -236,14 +238,7 @@ export class MalAuthManager {
     });
     let res: z.output<typeof TokenResponseSchema>;
     try {
-      res = await this.#oauth.requestJson("token", {
-        method: "POST",
-        body,
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        retries: 0,
-        timeoutMs: this.#tokenTimeoutMs,
-        schema: TokenResponseSchema,
-      });
+      res = await this.#tokenRequest(body);
     } catch (err) {
       // MAL's verdict that the refresh token is dead reaches the agent as "The request was
       // rejected as invalid" — no hint that re-authorizing is the fix — so restate it as
@@ -264,7 +259,7 @@ export class MalAuthManager {
         }
         // A login (or another refresh) that finished while this request was in flight already
         // replaced the token MAL just rejected: that one is good, so keep it.
-        if (this.#refreshToken() !== refreshToken) {
+        if (this.#state !== before) {
           return this.#hasFreshAccessToken() ? this.#state.accessToken : this.#doRefresh(true);
         }
         // Drop the dead token so the next personal-list call fails fast with the same advice
@@ -286,7 +281,7 @@ export class MalAuthManager {
 
     // Same race, success side: a login that finished meanwhile is newer than this answer for
     // the token it replaced (possibly another account's), so it wins.
-    if (this.#refreshToken() !== refreshToken) return this.#state.accessToken;
+    if (this.#state !== before) return this.#state.accessToken;
     this.#state = {
       accessToken: res.access_token,
       refreshToken: res.refresh_token ?? refreshToken,
@@ -416,6 +411,34 @@ export class MalAuthManager {
 
   // Exchange an authorization code for tokens (public PKCE client → no secret),
   // persist them, and clear the pending-login state.
+  /** POST to MAL's token endpoint. `invalid_client` means MAL_CLIENT_ID itself is wrong: the
+   *  hint says so, since the general unauthorized advice (run login_mal) would just fail again. */
+  async #tokenRequest(body: string): Promise<z.output<typeof TokenResponseSchema>> {
+    try {
+      return await this.#oauth.requestJson("token", {
+        method: "POST",
+        body,
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        retries: 0,
+        timeoutMs: this.#tokenTimeoutMs,
+        schema: TokenResponseSchema,
+      });
+    } catch (err) {
+      if (err instanceof ApiError && err.upstreamError === "invalid_client") {
+        throw new ApiError({
+          code: err.code,
+          status: err.status,
+          message: err.message,
+          upstreamReason: err.upstreamReason,
+          upstreamError: err.upstreamError,
+          cause: err,
+          hint: "client_id_rejected",
+        });
+      }
+      throw err;
+    }
+  }
+
   async #exchangeCode(
     code: string,
     pending: { verifier: string; redirectUri: string },
@@ -427,14 +450,7 @@ export class MalAuthManager {
       code_verifier: pending.verifier,
       redirect_uri: pending.redirectUri,
     });
-    const res = await this.#oauth.requestJson("token", {
-      method: "POST",
-      body,
-      headers: { "Content-Type": "application/x-www-form-urlencoded" },
-      retries: 0,
-      timeoutMs: this.#tokenTimeoutMs,
-      schema: TokenResponseSchema,
-    });
+    const res = await this.#tokenRequest(body);
     this.#state = {
       accessToken: res.access_token,
       refreshToken: res.refresh_token ?? "",

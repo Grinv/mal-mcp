@@ -389,3 +389,19 @@ test("drops past `shown` are logged for the operator but not noted for the agent
   assert.equal(notes.dropped, undefined);
   assert.ok(logger.lines.some((l) => l.includes("left out 1 malformed entries of list")));
 });
+
+// A non-GET is never abandoned once sent, but one whose call was already cancelled isn't sent:
+// it would change the user's data (a list update) for a call nobody waits on.
+test("a non-GET from an already-cancelled call is not sent", async (t) => {
+  const mock = mockFetch(() => jsonResponse({ ok: true }));
+  installFetch(t, mock);
+  const call = new AbortController();
+  call.abort();
+  await assert.rejects(
+    callSignal.run(call.signal, () =>
+      client().requestJson("x", { method: "PATCH", schema: z.unknown() }),
+    ),
+    (err: unknown) => err instanceof ApiError && err.code === "cancelled",
+  );
+  assert.equal(mock.calls.length, 0);
+});

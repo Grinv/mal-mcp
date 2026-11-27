@@ -57,7 +57,8 @@ export type ApiErrorHint =
   | "fallback_also_failed" // Tenrai failed and so did the official-API fallback
   | "refresh_token_rejected" // MAL refused the stored refresh token
   | "no_login_in_progress" // submit_mal_redirect with no login_mal pending
-  | "oauth_state_mismatch"; // a redirect from an older login_mal than the pending one
+  | "oauth_state_mismatch" // a redirect from an older login_mal than the pending one
+  | "client_id_rejected"; // MAL's token endpoint says MAL_CLIENT_ID itself is wrong
 
 export interface ApiErrorOptions {
   code: ApiErrorCode;
@@ -179,6 +180,9 @@ export function redact(input: string): string {
       // the key=value pattern above without this.
       // `"?`: a body cut mid-value (logs slice error bodies) has no closing quote, and the value
       // must still go.
-      .replace(new RegExp(`"(${CREDENTIAL_KEYS})"\\s*:\\s*"[^"]*"?`, "gi"), '"$1":"***"')
+      .replace(
+        new RegExp(`"(${CREDENTIAL_KEYS})"\\s*:\\s*"(?:[^"\\\\]|\\\\.)*"?`, "gi"),
+        '"$1":"***"',
+      )
   );
 }

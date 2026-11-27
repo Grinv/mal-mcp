@@ -415,6 +415,66 @@ describe("login", { timeout: 10_000 }, () => {
   });
 
   // A refresh token rejected while a login finished meanwhile must not erase the new login.
+  // The race's other two sides: a refresh that *succeeds* late must not overwrite the login, and
+  // "replaced meanwhile" is decided by state identity — a token comparison would fall back to the
+  // env MAL_REFRESH_TOKEN and wipe a login whose token response carried no refresh token.
+  async function raceLogin(
+    t: TestContext,
+    opts: { refreshReply: () => Response; loginReply: object; env: Record<string, string> },
+  ) {
+    const port = await occupyPort(t);
+    const storePath = tempStorePath("race");
+    rmSync(storePath, { force: true });
+    t.after(() => rmSync(storePath, { force: true }));
+    const store = new TokenStore(storePath, silentLogger());
+    const { promise: refreshAnswer, resolve: answerRefresh } = Promise.withResolvers<void>();
+    installFetch(
+      t,
+      mockFetch(async (url, init) => {
+        if (url.includes("/oauth2/token")) {
+          const body = new URLSearchParams(String(init?.body ?? ""));
+          if (body.get("grant_type") === "authorization_code") return jsonResponse(opts.loginReply);
+          await refreshAnswer;
+          return opts.refreshReply();
+        }
+        return jsonResponse({ id: 1, name: "me" });
+      }),
+    );
+    const client = new MalClient(
+      loadConfig({ MAL_CLIENT_ID: "cid", MAL_OAUTH_PORT: String(port), ...opts.env }),
+      silentLogger(),
+      store,
+    );
+    const call = client.getMyUserInfo().catch((e: unknown) => e);
+    const { authorizeUrl } = await client.startLogin({ open: () => {} });
+    const state = new URL(authorizeUrl).searchParams.get("state")!;
+    await client.submitRedirect(`http://localhost:${port}/callback?code=C&state=${state}`);
+    answerRefresh();
+    await call;
+    return { client, persisted: JSON.parse(readFileSync(storePath, "utf8")) as TokenState };
+  }
+
+  test("a refresh that succeeds after a login completed doesn't overwrite it", async (t) => {
+    const { persisted } = await raceLogin(t, {
+      env: { MAL_REFRESH_TOKEN: "R1" },
+      refreshReply: () =>
+        jsonResponse({ access_token: "OLD", refresh_token: "R1b", expires_in: 3600 }),
+      loginReply: { access_token: "A2", refresh_token: "R2", expires_in: 3600 },
+    });
+    assert.equal(persisted.accessToken, "A2");
+    assert.equal(persisted.refreshToken, "R2");
+  });
+
+  test("a rejected refresh keeps a login that stored no refresh token", async (t) => {
+    const { client, persisted } = await raceLogin(t, {
+      env: { MAL_REFRESH_TOKEN: "R1" },
+      refreshReply: () => jsonResponse({ error: "invalid_grant" }, { status: 400 }),
+      loginReply: { access_token: "A2", expires_in: 3600 },
+    });
+    assert.equal(persisted.accessToken, "A2");
+    assert.equal(client.isConfigured(), true);
+  });
+
   test("a refresh rejected after a login completed keeps the new login", async (t) => {
     const port = await occupyPort(t);
     const storePath = tempStorePath("refresh-vs-login");
@@ -1212,54 +1272,6 @@ describe("recorded MAL responses", () => {
   ).responses;
   const reply = (name: string) =>
     jsonResponse(recorded[name]!.body, { status: recorded[name]!.status });
-
-  async function refreshWith(t: TestContext, tokenReply: string) {
-    const storePath = tempStorePath(`recorded-${tokenReply}`);
-    rmSync(storePath, { force: true });
-    const store = new TokenStore(storePath, silentLogger());
-    store.save({ accessToken: "old", refreshToken: "R", expiresAt: 0 });
-    installFetch(
-      t,
-      mockFetch((url) =>
-        url.includes("/oauth2/token") ? reply(tokenReply) : reply("me-bad-bearer"),
-      ),
-    );
-    t.after(() => rmSync(storePath, { force: true }));
-    const client = new MalClient(
-      loadConfig({ MAL_CLIENT_ID: "cid", MAL_ACCESS_TOKEN: "old", MAL_REFRESH_TOKEN: "R" }),
-      silentLogger(),
-      store,
-    );
-    const err = await client.getMyUserInfo().then(
-      () => undefined,
-      (e: unknown) => e,
-    );
-    return {
-      err,
-      stored: (JSON.parse(readFileSync(storePath, "utf8")) as TokenState).refreshToken,
-    };
-  }
-
-  test("a dead refresh token (MAL's real 401 invalid_request) is cleared with the login_mal hint", async (t) => {
-    const { err, stored } = await refreshWith(t, "token-refresh-garbage");
-    assert.ok(err instanceof ApiError && err.code === "unauthorized");
-    assert.equal(err.hint, "refresh_token_rejected");
-    assert.equal(stored, "");
-  });
-
-  test("a wrong Client ID (MAL's real 401 invalid_client) keeps the refresh token", async (t) => {
-    const { err, stored } = await refreshWith(t, "token-refresh-wrong-client");
-    assert.ok(err instanceof ApiError && err.hint !== "refresh_token_rejected");
-    assert.equal(stored, "R");
-  });
-
-  // MAL's generic "malformed request" shares the code `invalid_request` but answers 400: it says
-  // nothing about the token, so the token stays.
-  test("MAL's 400 invalid_request (a malformed request) keeps the refresh token", async (t) => {
-    const { err, stored } = await refreshWith(t, "token-refresh-malformed");
-    assert.ok(err instanceof ApiError && err.hint !== "refresh_token_rejected");
-    assert.equal(stored, "R");
-  });
 
   test("a rejected access token (MAL's real 401 invalid_token) is unauthorized", async (t) => {
     installFetch(

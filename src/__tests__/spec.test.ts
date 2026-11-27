@@ -89,3 +89,13 @@ test("a result its outputSchema rejects is this server's bug: internal, not an u
   assert.equal(r.isError, true);
   assert.match((r.content as { text: string }[])[0]!.text, /Internal error in mal-mcp/);
 });
+
+// Our shaper out of step with its outputSchema is a compile error; whatever slips past the
+// compiler (an `as`, an `any`) fails the runtime check here as internal, never as data.
+test("a result that fails its outputSchema is internal", async () => {
+  const client = await connect(async () => ({ n: "not a number" }) as unknown as { n: number });
+  const r = await client.callTool({ name: "t", arguments: {} });
+  assert.equal(r.isError, true);
+  const problem = (r._meta as Record<string, { type?: string }>)["io.github.Grinv.mal-mcp/problem"];
+  assert.match(problem?.type ?? "", /#internal$/);
+});

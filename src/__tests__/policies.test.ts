@@ -14,6 +14,7 @@ import { callNotes, type CallNotes } from "../lib/notes.ts";
 import { lenientArray } from "../lib/upstream.ts";
 import { toProblem } from "../lib/result.ts";
 import { MalClient } from "../clients/mal.ts";
+import { rawPersonFullSchema } from "../lib/format.ts";
 import { TokenStore, type TokenState } from "../lib/tokenStore.ts";
 import { loadConfig } from "../config.ts";
 import { installFetch, jsonResponse, mockFetch, recordingLogger, silentLogger } from "./helpers.ts";
@@ -103,6 +104,13 @@ const VERDICTS: [label: string, reply: () => Response, dead: boolean][] = [
   ["400 invalid_request (a malformed request, real)", real("token-refresh-malformed"), false],
   ["401 invalid_client (a wrong MAL_CLIENT_ID, real)", real("token-refresh-wrong-client"), false],
   ["5xx", () => jsonResponse({ error: "boom" }, { status: 503 }), false],
+  [
+    "network",
+    () => {
+      throw new TypeError("fetch failed");
+    },
+    false,
+  ],
   ["bad_response (a 200 that isn't a token)", () => new Response("<html>", { status: 200 }), false],
 ];
 for (const [label, reply, dead] of VERDICTS) {
@@ -131,6 +139,9 @@ for (const [label, reply, dead] of VERDICTS) {
     const stored = (JSON.parse(readFileSync(storePath, "utf8")) as TokenState).refreshToken;
     assert.equal(stored, dead ? "" : "R");
     assert.equal(err instanceof ApiError && err.hint === "refresh_token_rejected", dead);
+    if (label.includes("invalid_client")) {
+      assert.equal((err as ApiError).hint, "client_id_rejected", "told to fix MAL_CLIENT_ID");
+    }
   });
 }
 
@@ -183,5 +194,49 @@ test("logs: each row of the policy table", async (t) => {
   assert.ok(
     drops.lines.some((l) => l.includes("left out 1 malformed entries of anime")),
     "drops logged",
+  );
+});
+
+test("notices: past the 200-credit cap is still noted (the recorded shortcut)", () => {
+  const credits: unknown[] = Array.from({ length: 201 }, (_, i) => ({
+    anime: { mal_id: i + 1, title: "t" },
+  }));
+  credits[200] = { anime: { mal_id: "bad", title: "t" } };
+  const notes: CallNotes = {};
+  callNotes.run(notes, () => rawPersonFullSchema.parse({ mal_id: 1, name: "p", anime: credits }));
+  assert.deepEqual(notes, { dropped: 1 });
+});
+
+test("logs: the size, kind and cause-chain rows", async (t) => {
+  const long = recordingLogger();
+  const longHttp = new HttpClient({ baseUrl: "https://example.test", logger: long, retries: 0 });
+  installFetch(
+    t,
+    mockFetch(() => jsonResponse({ message: "x".repeat(5000) }, { status: 500 })),
+  );
+  const capped = await longHttp.getJson("a", { schema: z.unknown() }).catch((e: unknown) => e);
+  assert.equal(
+    (capped as ApiError).upstreamReason?.length,
+    500,
+    "an error body: at most 500 chars",
+  );
+
+  const html = recordingLogger();
+  const htmlHttp = new HttpClient({ baseUrl: "https://example.test", logger: html });
+  installFetch(
+    t,
+    mockFetch(() => new Response("<html>down</html>", { status: 200 })),
+  );
+  await assert.rejects(htmlHttp.getJson("anime/9", { schema: z.unknown() }));
+  assert.ok(
+    html.lines.some((l) => l.includes("anime/9") && l.includes("17 chars, HTML")),
+    "invalid JSON: path, size and HTML",
+  );
+
+  const chained = recordingLogger();
+  toProblem(new Error("outer", { cause: new Error("inner cause") }), chained);
+  assert.ok(
+    chained.lines.some((l) => l.includes("inner cause")),
+    "a bug: its cause chain logged",
   );
 });

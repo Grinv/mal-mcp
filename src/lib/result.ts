@@ -155,6 +155,9 @@ const HINT_TEXT: Record<ApiErrorHint, string> = {
     "The stored refresh token has expired or been revoked, so it can't be renewed " +
     "automatically: run login_mal.",
   no_login_in_progress: "No login is in progress: run login_mal first.",
+  client_id_rejected:
+    "MyAnimeList doesn't recognize MAL_CLIENT_ID: check it against your app at " +
+    "https://myanimelist.net/apiconfig. The stored login is kept and works again once it's fixed.",
   oauth_state_mismatch:
     "This redirect belongs to an earlier login_mal attempt. Open the newest authorize URL " +
     "login_mal returned, click Allow, and paste the URL that one leads to.",
@@ -182,7 +185,9 @@ export function toProblem(err: unknown, logger: Logger): Problem {
       detail: [
         `${title}${status}.`,
         // A rejected refresh token is exactly the automatic-refresh setup the advice suggests.
-        err.hint === "refresh_token_rejected" ? undefined : advice,
+        err.hint === "refresh_token_rejected" || err.hint === "client_id_rejected"
+          ? undefined
+          : advice,
         err.retryable ? RETRY : undefined,
         err.upstreamReason ? `The upstream said: "${redact(err.upstreamReason)}"` : undefined,
         err.hint ? HINT_TEXT[err.hint] : undefined,

@@ -482,3 +482,17 @@ test("recorded official-API errors classify as what they are", async (t) => {
     );
   }
 });
+
+// The fallback's own list obeys the same rule as Tenrai's: elements, none usable, is unreadable
+// (bad_response, so the original Tenrai failure is reported), not "no recommendations".
+test("official recommendations with every edge malformed are bad_response", async (t) => {
+  installFetch(
+    t,
+    mockFetch(() => jsonResponse({ id: 1, recommendations: [{ node: {} }, { node: {} }] })),
+  );
+  const client = new OfficialReadsClient(loadConfig({ MAL_CLIENT_ID: "cid" }), silentLogger());
+  await assert.rejects(
+    () => client.animeRecommendationsOfficial(1),
+    (err: unknown) => (err as { code?: string }).code === "bad_response",
+  );
+});

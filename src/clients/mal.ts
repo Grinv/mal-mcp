@@ -267,7 +267,7 @@ export const ListStatusUpdateResponseSchema = z.looseObject({
 
 function trimList(res: z.output<typeof MalListResponseSchema>): z.input<typeof myListSchema> {
   return {
-    items: (res.data ?? []).map((entry): z.input<typeof myListItemSchema> => ({
+    items: res.data.map((entry): z.input<typeof myListItemSchema> => ({
       mal_id: entry.node.id,
       title: entry.node.title,
       list_status: entry.list_status,

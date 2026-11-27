@@ -291,7 +291,7 @@ stale copy: yes)
 | some elements malformed                                                 | kept ones answered; drops per "Notices"                             |
 | a nested list with every element malformed                              | its entry kept without it, drops noted (no `floor` there)           |
 | a value the input schema rejects (Tenrai changed a type, `-1` count)    | `bad_response` — never `internal` (check:spec's edge pass)          |
-| our shaper/schema out of step                                           | a compile error; at runtime `internal`                              |
+| our shaper/schema out of step                                           | a compile error; at runtime `internal` (spec.test.ts)               |
 
 **Notices — what the agent is told** (`notice` + `_meta`; lib/notes.ts; the
 fallback, stale and replay rows are tested in readFallback and cache tests)
@@ -316,19 +316,20 @@ singleflight and mal test files)
 | a cached read others wait on too                              | aborted only when its last waiter cancels                                    |
 | a token refresh others may wait on                            | never aborted; a cancelled waiter stops waiting                              |
 | a caller already cancelled before a refresh                   | starts no refresh                                                            |
+| a non-GET whose call was cancelled before it was sent         | not sent (it would change the user's data for nobody)                        |
 | `cancelled` itself                                            | never retried, never covered by the fallback or a cached copy                |
 
 **Refresh token verdict** (malAuth.ts `isDeadRefreshToken`; the last row is
 mal.test.ts's "keeps the new login")
 
-| MAL answers                                        | Outcome                                                          |
-| -------------------------------------------------- | ---------------------------------------------------------------- |
-| `invalid_grant` (RFC 6749)                         | dead: cleared once, `refresh_token_rejected` hint                |
-| `401 invalid_request` (MAL's real reply)           | dead, as above                                                   |
-| `400 invalid_request` (any malformed request)      | not dead: kept                                                   |
-| `401 invalid_client` (a wrong `MAL_CLIENT_ID`)     | not dead: kept                                                   |
-| 5xx, timeout, network, `bad_response`              | not dead: kept                                                   |
-| a login or refresh finished while it was in flight | the newer token wins, whether this one succeeded or was rejected |
+| MAL answers                                                      | Outcome                                                                                                                                     |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `invalid_grant` (RFC 6749)                                       | dead: cleared once, `refresh_token_rejected` hint                                                                                           |
+| `401 invalid_request` (MAL's real reply)                         | dead, as above                                                                                                                              |
+| `400 invalid_request` (any malformed request)                    | not dead: kept                                                                                                                              |
+| `401 invalid_client` (a wrong `MAL_CLIENT_ID`)                   | not dead: kept; the agent is told to fix `MAL_CLIENT_ID` (`client_id_rejected`), not to log in again                                        |
+| 5xx, network, `bad_response` (a timeout is the same outage path) | not dead: kept                                                                                                                              |
+| a login or refresh finished while it was in flight               | the newer state wins, whether this one succeeded or was rejected — compared by identity, so a login that stored no refresh token counts too |
 
 **Logs** (stderr; the logger redacts)
 
