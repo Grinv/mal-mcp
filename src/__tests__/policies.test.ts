@@ -1,6 +1,7 @@
 // One row per edge case in AGENTS.md's "Policies and their edge cases" tables (cancellation's rows
 // are tested where cancellation lives: http, cache, rateLimit, singleflight and mal tests). A new
 // edge case is decided in that table first, then gets its row here.
+import { inspect } from "node:util";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, rmSync } from "node:fs";
@@ -258,9 +259,13 @@ test("logs: the size, kind and cause-chain rows", async (t) => {
 test("logs: a credential escaped inside a JSON string is masked", () => {
   const quoted = String.raw`{"message":"{\"refresh_token\":\"R-secret\"}"}`;
   assert.ok(!redact(quoted).includes("R-secret"));
-  // An escape inside the value (an escaped slash, as PHP writes `/`) doesn't end it early.
-  const slash = JSON.stringify({ m: String.raw`{"refresh_token":"R\/sec-tail"}` });
-  assert.ok(!redact(slash).includes("sec-tail"));
+  // util.inspect (internal errors are logged through it) doubles the backslashes of a nested body.
+  const inspected = inspect(
+    new Error("x", {
+      cause: { body: JSON.stringify({ m: JSON.stringify({ refresh_token: "R-secret" }) }) },
+    }),
+  );
+  assert.ok(!redact(inspected).includes("R-secret"));
   // Masking never runs past the value: what follows a cut or backslash-ending value is kept.
   const cut = JSON.stringify({ m: 'x {"access_token":"A-sec', status: 401, path: "/v2/users/@me" });
   assert.match(redact(cut), /"status":401,"path":"\/v2\/users\/@me"/);
@@ -271,8 +276,9 @@ test("logs: a credential escaped inside a JSON string is masked", () => {
   assert.ok(!redact(backslash).includes("R-sec"));
 });
 
-// Redacted before it is cut: a token across the 500-char cap would no longer match a pattern.
-test("logs: an error message is redacted before it is cut", async (t) => {
+// Cut at 500 chars before anything redacts it: the token is still masked where text leaves the
+// process (the logger and the agent's detail).
+test("logs: a credential cut by the 500-char cap is still masked", async (t) => {
   const message = "x".repeat(470) + '{"access_token":"A-secret-across-the-cut"}';
   installFetch(
     t,
@@ -280,10 +286,9 @@ test("logs: an error message is redacted before it is cut", async (t) => {
   );
   const http = new HttpClient({ baseUrl: "http://x.test", logger: silentLogger(), retries: 0 });
   const err = await http.getJson("p", { schema: z.unknown() }).catch((e: unknown) => e as ApiError);
-  assert.ok(!(err as ApiError).message.includes("A-secret"), "the logged message");
-  assert.ok(!(err as ApiError).upstreamReason?.includes("A-secret"), "the reason shown");
+  assert.ok(!redact((err as ApiError).message).includes("A-secret"), "the logged message");
+  assert.ok(!toProblem(err, silentLogger()).detail.includes("A-secret"), "the agent's detail");
 });
-
 // Hints come from facts: which credential the request carried plus MAL's reply (recorded). A
 // rejected MAL_CLIENT_ID reads the same from any endpoint, and replaces the "log in" advice.
 test("hints: each row of the policy table", async (t) => {
@@ -346,9 +351,10 @@ test("hints: each row of the policy table", async (t) => {
   );
 });
 
-// A rejected env token is cleared for the rest of the process, and tried once more on the next
-// start (the emptied store counts as absent): one request, the same advice, nothing lost.
-test("token state: an env refresh token MAL rejected is tried once per start", async (t) => {
+// The env tokens only start a store that doesn't exist yet: a rotating refresh token is spent
+// after first use, and an emptied store is "logged out", not absent — so a restart neither replays
+// the dead env token nor claims the tools work. The log says how to start from env again.
+test("token state: a restart after a dead verdict keeps the store, not the env token", async (t) => {
   const storePath = join(tmpdir(), `mal-mcp-policy-${randomUUID()}.json`);
   t.after(() => rmSync(storePath, { force: true }));
   let tokenPosts = 0;
@@ -362,19 +368,23 @@ test("token state: an env refresh token MAL rejected is tried once per start", a
       return real("token-refresh-garbage")();
     }),
   );
-  const start = () =>
+  const start = (logger = silentLogger()) =>
     new MalClient(
       loadConfig({ MAL_CLIENT_ID: "cid", HTTP_RETRIES: "0", MAL_REFRESH_TOKEN: "R-env" }),
-      silentLogger(),
+      logger,
       new TokenStore(storePath, silentLogger()),
     );
-  const first = start();
-  await assert.rejects(() => first.getMyUserInfo());
-  await assert.rejects(() => first.getMyUserInfo());
-  assert.equal(tokenPosts, 1, "not again in the same process");
-  const err = await start()
-    .getMyUserInfo()
-    .catch((e: unknown) => e as ApiError);
-  assert.equal(tokenPosts, 2, "once more after a restart");
-  assert.equal((err as ApiError).hint, "refresh_token_rejected", "with the same advice");
+  await assert.rejects(() => start().getMyUserInfo());
+  assert.equal(tokenPosts, 1);
+  const logger = recordingLogger();
+  const restarted = start(logger);
+  assert.equal(restarted.isConfigured(), false, "not reported usable");
+  await assert.rejects(() => restarted.getMyUserInfo());
+  assert.equal(tokenPosts, 1, "the dead env token is not sent again");
+  assert.ok(
+    logger.lines.some((l) => /delete that file/.test(l)),
+    "the log says how to use env",
+  );
+  rmSync(storePath);
+  assert.equal(start().isConfigured(), true, "no store file: the env token starts one");
 });

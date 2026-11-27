@@ -102,5 +102,5 @@ test("parseUpstream: anything the schema rejects is the upstream's bad_response"
 test("redact masks a JSON credential cut before its closing quote", () => {
   const cut = '{"token_type":"Bearer","access_token":"eyJ0eXAiOiJKV1QiLCJhbGciOi';
   assert.ok(!redact(cut).includes("eyJ0eXAi"));
-  assert.match(redact(cut), /"access_token":"\*\*\*"/);
+  assert.match(redact(cut), /"access_token":"\*\*\*$/);
 });

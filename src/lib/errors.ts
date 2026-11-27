@@ -199,6 +199,7 @@ export function classifyStatus(status: number): ApiErrorCode {
 // key collides with the ubiquitous diagnostic `code` field (Node error codes,
 // our own ApiErrorCode) that logs must keep readable.
 const CREDENTIAL_KEYS = "access_token|refresh_token|client_secret|client_id|code_verifier";
+const TOKEN = "[A-Za-z0-9._~+/%-]+=*";
 
 /** Strip anything that looks like a credential before logging. */
 export function redact(input: string): string {
@@ -207,29 +208,20 @@ export function redact(input: string): string {
       .replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi, "Bearer ***")
       // The Client ID travels as an X-MAL-CLIENT-ID header on official-API reads.
       .replace(/(X-MAL-CLIENT-ID\s*:\s*)\S+/gi, "$1***")
-      .replace(new RegExp(`\\b(${CREDENTIAL_KEYS})=([^&\\s"]+)`, "gi"), "$1=***")
-      // Same fields, but JSON-body shape ("key":"value") rather than
-      // key=value — MAL's token endpoint responds with access_token/
-      // refresh_token as JSON, and while this client's own request bodies are
-      // form-encoded (no client_secret at all — mal-mcp is a secret-less PKCE
-      // client), a raw upstream response body logged verbatim would slip past
-      // the key=value pattern above without this.
-      // The same inside a JSON string — the logger JSON-encodes an object argument, so a body in
-      // one of its strings reads \"key\":\"value\". Read as that encoding: a value unit is a plain
-      // char, an escape of the outer string (\n, \/), or an escape of the inner one (\\ then
-      // one unit); the value ends at \" (or where the text ends).
+      // Every other shape by the value's own form, not by how the text around it is encoded:
+      // key=value (form bodies), "key":"value" (JSON), \"key\":\"value\" (a JSON string in a
+      // JSON-encoded log argument), \\"key\\": or key: '...' (util.inspect, which doubles
+      // backslashes) — the key, any quoting and a `:`/`=`, then the token itself. A token is
+      // base64url/JWT-shaped, so the mask ends where it does: never past it, and a value cut
+      // mid-token is masked too.
+      // shortcut: a value with a char outside that set (an escaped `\/`) keeps its tail; MAL's
+      // tokens and Client IDs never hold one — widen TOKEN if a credential ever does.
       .replace(
         new RegExp(
-          `\\\\"(${CREDENTIAL_KEYS})\\\\"\\s*:\\s*\\\\"(?:[^"\\\\]|\\\\[^"\\\\]|\\\\\\\\(?:[^"\\\\]|\\\\.))*(?:\\\\")?`,
+          `\\b(${CREDENTIAL_KEYS})((?:\\\\*["'])?\\s*[:=]\\s*(?:\\\\*["'])?)${TOKEN}`,
           "gi",
         ),
-        '\\"$1\\":\\"***\\"',
-      )
-      // `"?`: a body cut mid-value (logs slice error bodies) has no closing quote, and the value
-      // must still go.
-      .replace(
-        new RegExp(`"(${CREDENTIAL_KEYS})"\\s*:\\s*"(?:[^"\\\\]|\\\\.)*"?`, "gi"),
-        '"$1":"***"',
+        "$1$2***",
       )
   );
 }

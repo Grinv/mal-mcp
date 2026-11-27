@@ -346,16 +346,16 @@ mal.test.ts's "keeps the new login")
 
 **Token state** (malAuth.ts `#state`: the one source of truth for the tokens)
 
-| Case                                                   | Outcome                                                                                                     |
-| ------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| start, no token in the store                           | `#state` seeded from `MAL_ACCESS_TOKEN`/`MAL_REFRESH_TOKEN`, once                                           |
-| start, a token in the store                            | the store wins                                                                                              |
-| refreshing                                             | with the state's refresh token only — never the env copy                                                    |
-| a login whose response carried no refresh token        | can't refresh; once its access token expires, log in again (the env token is not reused)                    |
-| a dead-token verdict                                   | the state's tokens cleared and persisted; nothing re-supplies them                                          |
-| restart after MAL rejected the env `MAL_REFRESH_TOKEN` | tried once more (the emptied store counts as absent): one request, the same `refresh_token_rejected` advice |
-| the state replaced while a refresh was in flight       | the newer state wins; its access token answers, no second refresh                                           |
-| another process saved a newer pair to the shared store | adopted before refreshing, and after a dead-token verdict                                                   |
+| Case                                                                           | Outcome                                                                                                                                  |
+| ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| start, no token store file                                                     | `#state` seeded from `MAL_ACCESS_TOKEN`/`MAL_REFRESH_TOKEN` (env only starts a store: a rotating refresh token is spent after first use) |
+| start, a store file — with tokens, or emptied by a dead verdict ("logged out") | the store wins; an emptied one with env tokens set logs how to use them (delete the file, or run `login_mal`)                            |
+| refreshing                                                                     | with the state's refresh token only — never the env copy                                                                                 |
+| a login whose response carried no refresh token                                | can't refresh; once its access token expires, log in again (the env token is not reused)                                                 |
+| a dead-token verdict                                                           | the state's tokens cleared and persisted; nothing re-supplies them                                                                       |
+| restart after a dead verdict                                                   | the emptied store holds: the dead token is not sent again, `isConfigured()` is false                                                     |
+| the state replaced while a refresh was in flight                               | the newer state wins; its access token answers, no second refresh                                                                        |
+| another process saved a newer pair to the shared store                         | adopted before refreshing, and after a dead-token verdict                                                                                |
 
 **Logs** (stderr; the logger redacts)
 

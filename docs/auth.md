@@ -86,10 +86,12 @@ You can pre-supply tokens instead of running `login_mal`:
 - **`MAL_ACCESS_TOKEN`** — a standalone access token; works ~30 days with no
   refresh. Only useful for a quick throwaway test.
 
-A token saved in `tokens.json` (from an earlier `login_mal` or refresh) takes
-precedence over these env vars. They apply when the file is missing or holds no
-token (e.g. after MAL rejected the refresh token); delete the file to switch to
-them. A refresh token MAL has rejected is not retried.
+These env vars only start `tokens.json` when it doesn't exist yet. MAL replaces
+the refresh token each time it is used, so after the first refresh the env copy
+is spent and `tokens.json` holds the live one. Once the file exists it wins,
+also when MAL rejected the refresh token and the file was left empty: the dead
+token is never sent again, and the server logs that the env vars are unused.
+Run `login_mal`, or delete the file to start from new env tokens.
 
 To obtain these by hand (PKCE `plain`, no secret):
 

@@ -98,13 +98,21 @@ export class MalAuthManager {
     this.#oauthBaseUrl = config.malOauthBaseUrl;
     this.#oauthPort = config.oauthPort;
 
-    // A store holding no token at all (what a rejected refresh leaves behind) counts as absent, so
-    // credentials set in the env afterwards are used instead of being shadowed by it. An env token
-    // MAL already rejected is then tried once more per start: one request, the same advice
-    // (run login_mal), nothing lost — cheaper than remembering spent tokens across processes.
-    const loaded = store?.load();
-    const stored = loaded && (loaded.accessToken || loaded.refreshToken) ? loaded : undefined;
-    this.#storeRefreshToken = loaded?.refreshToken;
+    // The env tokens only start a store that doesn't exist yet. A refresh token is rotating: MAL
+    // replaces it on first use, so the env copy is spent from then on, and the store owns the
+    // tokens — also once it is empty, which is "logged out" (a rejected refresh), not "absent":
+    // reading the env again then would replay a token MAL already spent or rejected.
+    const stored = store?.load();
+    this.#storeRefreshToken = stored?.refreshToken;
+    if (stored && !stored.accessToken && !stored.refreshToken) {
+      if (this.#auth.refreshToken || this.#auth.accessToken) {
+        logger.warn(
+          `MAL_REFRESH_TOKEN/MAL_ACCESS_TOKEN are not used: ${store!.path} holds no token (MAL ` +
+            "rejected the last refresh). Run login_mal, or delete that file to start from the env " +
+            "tokens again.",
+        );
+      }
+    }
     this.#state = stored ?? {
       accessToken: this.#auth.accessToken ?? "",
       refreshToken: this.#auth.refreshToken ?? "",
@@ -266,7 +274,8 @@ export class MalAuthManager {
         // #adoptIfEmptyHanded only runs when there is nothing to refresh with).
         if (this.#state !== before) return this.#state.accessToken;
         // Drop the dead token so the next personal-list call fails fast with the same advice
-        // instead of replaying this exchange against MAL every time (nothing re-supplies it:
+        // instead of replaying this exchange against MAL every time (nothing re-supplies it, not
+        // even a restart: the emptied store owns the tokens, see the constructor;
         // #refreshToken reads only the state).
         this.#state = { accessToken: "", refreshToken: "", expiresAt: 0 };
         this.#persist();

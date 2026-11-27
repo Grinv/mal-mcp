@@ -836,26 +836,17 @@ describe("token store shared by several server processes", () => {
   });
 });
 
-test("an empty token store (left by a rejected refresh) doesn't shadow an env access token", async (t) => {
+test("an emptied token store (logged out) is kept over an env access token", (t) => {
   const storePath = tempStorePath("empty-store");
   const store = new TokenStore(storePath, silentLogger());
   store.save({ accessToken: "", refreshToken: "", expiresAt: 0 });
   t.after(() => rmSync(storePath, { force: true }));
-  installFetch(
-    t,
-    mockFetch((_url, init) => {
-      const auth = (init?.headers as Record<string, string>)["Authorization"];
-      return jsonResponse({ id: 1, name: "tester", used: auth });
-    }),
-  );
   const client = new MalClient(
     loadConfig({ MAL_ACCESS_TOKEN: "env-token" }),
     silentLogger(),
     store,
   );
-  assert.equal(client.isConfigured(), true);
-  const res = (await client.getMyUserInfo()) as Record<string, unknown>;
-  assert.equal(res["used"], "Bearer env-token");
+  assert.equal(client.isConfigured(), false);
 });
 
 test("a rejected env refresh token isn't replayed against MAL on every call", async (t) => {

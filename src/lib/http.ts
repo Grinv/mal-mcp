@@ -3,7 +3,7 @@
 // uniform mapping of failures to ApiError. Every body is read through the caller's schema, so
 // nothing past this file sees an unchecked upstream value.
 import type { z } from "zod";
-import { ApiError, classifyStatus, parseUpstream, redact, type Credential } from "./errors.ts";
+import { ApiError, classifyStatus, parseUpstream, type Credential } from "./errors.ts";
 import { callSignal, cancelledError, delay, raceAbort } from "./cancel.ts";
 import { callNotes, note, type CallNotes } from "./notes.ts";
 import type { Logger } from "./logger.ts";
@@ -173,8 +173,8 @@ export class HttpClient {
         return JSON.parse(text) as unknown;
       } catch (err) {
         // Logged here for the same reason as a schema mismatch (requestJson).
-        // Size and kind only, never the text: a body cut anywhere can hold a credential that
-        // redact() no longer recognizes (a token without its closing quote).
+        // Size and kind only, never the text: a body that isn't JSON (a CDN or login page) can hold
+        // anything, in no shape redact() knows, and its size and kind are all a reader needs.
         const kind = text.trimStart().startsWith("<") ? ", HTML" : "";
         this.#opts.logger.warn(
           `Upstream returned invalid JSON for ${url} (${text.length} chars${kind})`,
@@ -218,10 +218,10 @@ async function toHttpError(res: Response, credential?: Credential): Promise<ApiE
   }
   // Prefer the structured `message`; fall back to the raw body for non-JSON (logs only).
   const body = parseErrorBody(raw);
-  // Capped at 500 chars (a `message` can be a stack dump), always redacted before it is cut: a
-  // credential cut in half no longer matches redact()'s patterns, so nothing is cut unredacted.
-  const reason = body?.message ? redact(body.message).slice(0, 500) || undefined : undefined;
-  const logged = reason ?? redact(raw).slice(0, 500);
+  // Capped at 500 chars (a `message` can be a stack dump). Not redacted here: the two places text
+  // leaves the process do it, the logger and toProblem (redact() masks a cut token as well).
+  const reason = body?.message?.slice(0, 500) || undefined;
+  const logged = reason ?? raw.slice(0, 500);
   const retryAfter = parseRetryAfter(res.headers.get("retry-after"));
   return new ApiError({
     code,

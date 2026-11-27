@@ -42,7 +42,9 @@ export class TokenStore {
         typeof parsed.refreshToken === "string" &&
         typeof parsed.expiresAt === "number"
       ) {
-        return parsed as TokenState;
+        // Only the fields this version knows: a key an older build wrote isn't carried forward.
+        const { accessToken, refreshToken, expiresAt } = parsed;
+        return { accessToken, refreshToken, expiresAt };
       }
       this.#logger.warn(`token store at ${this.#path} is malformed; ignoring it`);
       return undefined;
