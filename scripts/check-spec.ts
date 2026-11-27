@@ -398,6 +398,8 @@ let edgeCalls = 0;
 let floorCalls = 0;
 const toolRoutes = new Map<string, { args: Record<string, unknown>; routes: string[] }>();
 // A response whose own list is not `data` itself (the stack is an object holding its entries).
+// shortcut: kept by hand — the spec can't tell an own list from a nested one (entries vs genres);
+// add a route here when a new responseList sits anywhere but `data`.
 const OWN_LIST: Record<string, string[]> = { "/stacks/{id}": ["data", "entries"] };
 {
   nullMode = false;
@@ -417,6 +419,7 @@ const OWN_LIST: Record<string, string[]> = { "/stacks/{id}": ["data", "entries"]
     if (NOT_TENRAI.test(tool.name)) continue;
     const required = (tool.inputSchema as { required?: string[] }).required ?? [];
     const args = { ...(required.includes("id") ? { id: 1 } : {}), ...ARGS[tool.name] };
+    override = undefined; // the baseline call: no edge value left over from the previous tool
     fetched.clear();
     await client.callTool({ name: tool.name, arguments: args });
     toolRoutes.set(tool.name, { args, routes: [...fetched] });

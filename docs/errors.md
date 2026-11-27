@@ -30,8 +30,10 @@ the result's `_meta["io.github.Grinv.mal-mcp/problem"]`, never in
 
 The text never includes an error's raw upstream body or internal message: only
 the upstream's own structured reason (redacted), this server's advice, and,
-when it applies, a note that the official-API fallback failed too or a tip
-that setting `MAL_CLIENT_ID` would enable it.
+when it applies, a note that the official-API fallback failed too, that it
+couldn't be used because MyAnimeList doesn't recognize `MAL_CLIENT_ID` (a
+`400 "Invalid client id"`; a 403 is not read as that), or a tip that setting
+`MAL_CLIENT_ID` would enable it.
 
 Scope: every failure raised while a tool runs carries a problem. Arguments
 that fail a tool's input schema are rejected by the MCP SDK before the tool

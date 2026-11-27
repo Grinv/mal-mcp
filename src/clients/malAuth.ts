@@ -70,6 +70,8 @@ export class MalAuthManager {
   // per MCP client) can share one token file; a different value there means another process has
   // rotated the token since, and ours is now spent.
   #storeRefreshToken: string | undefined;
+  // Carried through every save (TokenState.usedEnvRefreshToken): the env refresh token is single-use.
+  #usedEnvRefreshToken: string | undefined;
   // Single-flight: dedupe concurrent refreshes so parallel 401s don't each spend
   // the (rotating) refresh token and clobber each other.
   #refreshing: Promise<string> | undefined;
@@ -99,15 +101,19 @@ export class MalAuthManager {
     this.#oauthPort = config.oauthPort;
 
     // A store holding no token at all (what a rejected refresh leaves behind) counts as absent, so
-    // credentials set in the env afterwards are used instead of being shadowed by it — but not
-    // the very refresh token MAL rejected, still set in the env on the next start.
+    // credentials set in the env afterwards are used instead of being shadowed by it — but not an
+    // env refresh token this store already started from: used once, it is spent or rejected.
     const loaded = store?.load();
     const stored = loaded && (loaded.accessToken || loaded.refreshToken) ? loaded : undefined;
     this.#storeRefreshToken = loaded?.refreshToken;
+    this.#usedEnvRefreshToken = loaded?.usedEnvRefreshToken;
     const envRefresh = this.#auth.refreshToken;
+    const seed =
+      !stored && envRefresh && envRefresh !== this.#usedEnvRefreshToken ? envRefresh : "";
+    if (seed) this.#usedEnvRefreshToken = seed;
     this.#state = stored ?? {
       accessToken: this.#auth.accessToken ?? "",
-      refreshToken: envRefresh && envRefresh !== loaded?.rejectedRefreshToken ? envRefresh : "",
+      refreshToken: seed,
       // Unknown expiry for an env-provided token: trust it until a 401.
       expiresAt: this.#auth.accessToken ? Number.POSITIVE_INFINITY : 0,
     };
@@ -152,6 +158,7 @@ export class MalAuthManager {
     if (!stored?.refreshToken || stored.refreshToken === this.#storeRefreshToken) return false;
     this.#state = stored;
     this.#storeRefreshToken = stored.refreshToken;
+    this.#usedEnvRefreshToken = stored.usedEnvRefreshToken ?? this.#usedEnvRefreshToken;
     return true;
   }
 
@@ -161,7 +168,7 @@ export class MalAuthManager {
   #persist(): string | undefined {
     if (!this.#store) return undefined;
     try {
-      this.#store.save(this.#state);
+      this.#store.save({ ...this.#state, usedEnvRefreshToken: this.#usedEnvRefreshToken });
       this.#storeRefreshToken = this.#state.refreshToken;
       return undefined;
     } catch (err) {
@@ -261,17 +268,14 @@ export class MalAuthManager {
           return this.#hasFreshAccessToken() ? this.#state.accessToken : this.#doRefresh(true);
         }
         // A login that finished while this request was in flight already replaced the token MAL
-        // just rejected: that state is newer, so its (just obtained) access token answers.
+        // just rejected: that state is newer, so its access token answers (never empty: the
+        // token schema requires one, and no other replacement can happen during a refresh, as
+        // #adoptIfEmptyHanded only runs when there is nothing to refresh with).
         if (this.#state !== before) return this.#state.accessToken;
         // Drop the dead token so the next personal-list call fails fast with the same advice
         // instead of replaying this exchange against MAL every time (nothing re-supplies it:
         // #refreshToken reads only the state).
-        this.#state = {
-          accessToken: "",
-          refreshToken: "",
-          expiresAt: 0,
-          rejectedRefreshToken: refreshToken,
-        };
+        this.#state = { accessToken: "", refreshToken: "", expiresAt: 0 };
         this.#persist();
         throw new ApiError({
           code: "unauthorized",

@@ -58,7 +58,7 @@ export type ApiErrorHint =
   | "refresh_token_rejected" // MAL refused the stored refresh token
   | "no_login_in_progress" // submit_mal_redirect with no login_mal pending
   | "oauth_state_mismatch" // a redirect from an older login_mal than the pending one
-  | "client_id_rejected" // MAL says MAL_CLIENT_ID itself is wrong (derived, errors.ts)
+  | "client_id_rejected" // MAL says MAL_CLIENT_ID is wrong (implied by clientIdRejected, toProblem)
   | "fallback_client_id_rejected"; // Tenrai failed; the fallback couldn't run: same reason
 
 export interface ApiErrorOptions {
@@ -215,15 +215,12 @@ export function redact(input: string): string {
       // client), a raw upstream response body logged verbatim would slip past
       // the key=value pattern above without this.
       // The same inside a JSON string, at any depth — a body quoted in an error `message` is
-      // \"key\":\"value\", quoted once more by a logger \\\"key\\\": ... The value ends at the
-      // same run of backslashes plus a quote, not preceded by another backslash (an escaped quote
-      // inside the value is a longer run), or where a cut body ends.
+      // \"key\":\"value\", quoted once more by a logger \\\"key\\\": ... The value is masked up to
+      // its first quote or backslash, so it never runs past its own end (a cut body included).
+      // shortcut: a value holding a backslash keeps its tail; MAL's tokens never hold one.
       .replace(
-        new RegExp(
-          `(\\\\+)"(${CREDENTIAL_KEYS})\\1"\\s*:\\s*\\1"(?:(?!(?<!\\\\)\\1")[\\s\\S])*(?:\\1")?`,
-          "gi",
-        ),
-        '$1"$2$1":$1"***$1"',
+        new RegExp(`(\\\\+)"(${CREDENTIAL_KEYS})\\1"\\s*:\\s*\\1"[^"\\\\]*`, "gi"),
+        '$1"$2$1":$1"***',
       )
       // `"?`: a body cut mid-value (logs slice error bodies) has no closing quote, and the value
       // must still go.

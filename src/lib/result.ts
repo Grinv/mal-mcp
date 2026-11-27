@@ -153,6 +153,10 @@ export const PROBLEM_CODES = Object.keys(PROBLEMS) as ProblemCode[];
 
 // Prose for each ApiErrorHint — the sole place hint text is authored. Clients (e.g.
 // readFallback.ts) only attach the marker fact; they never construct user-facing copy.
+const CLIENT_ID_UNKNOWN =
+  "MyAnimeList doesn't recognize MAL_CLIENT_ID: check it against your app at " +
+  "https://myanimelist.net/apiconfig.";
+
 // `replacesAdvice`: the hint contradicts its code's general advice for this occurrence (that
 // advice suggests the very setup that just failed), so it is shown instead of it.
 const HINTS: Record<ApiErrorHint, { text: string; replacesAdvice?: true }> = {
@@ -170,17 +174,12 @@ const HINTS: Record<ApiErrorHint, { text: string; replacesAdvice?: true }> = {
   },
   no_login_in_progress: { text: "No login is in progress: run login_mal first." },
   client_id_rejected: {
-    text:
-      "MyAnimeList doesn't recognize MAL_CLIENT_ID: check it against your app at " +
-      "https://myanimelist.net/apiconfig. Logging in again won't help until it's fixed; a " +
-      "stored login is kept.",
+    text: `${CLIENT_ID_UNKNOWN} Logging in again won't help until it's fixed; a stored login is kept.`,
     replacesAdvice: true,
   },
   // Not replacesAdvice: Tenrai's own advice (retry, check connectivity) still holds.
   fallback_client_id_rejected: {
-    text:
-      "The official MAL API fallback couldn't be used: MyAnimeList doesn't recognize " +
-      "MAL_CLIENT_ID. Check it against your app at https://myanimelist.net/apiconfig.",
+    text: `The official MAL API fallback couldn't be used. ${CLIENT_ID_UNKNOWN}`,
   },
   oauth_state_mismatch: {
     text:

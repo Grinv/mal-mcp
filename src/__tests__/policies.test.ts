@@ -263,6 +263,14 @@ test("logs: a credential escaped inside a JSON string is masked", () => {
     m: JSON.stringify({ m: JSON.stringify({ access_token: "A-secret" }) }),
   });
   assert.ok(!redact(twice).includes("A-secret"));
+  // Masking never runs past the value: what follows a cut or backslash-ending value is kept.
+  const cut = JSON.stringify({ m: 'x {"access_token":"A-sec', status: 401, path: "/v2/users/@me" });
+  assert.match(redact(cut), /"status":401,"path":"\/v2\/users\/@me"/);
+  const backslash = JSON.stringify({
+    m: JSON.stringify({ refresh_token: "R-sec\\", after: "keep" }),
+  });
+  assert.doesNotThrow(() => JSON.parse(JSON.parse(redact(backslash)).m), "still valid JSON");
+  assert.ok(!redact(backslash).includes("R-sec"));
 });
 
 // Hints come from facts: which credential the request carried plus MAL's reply (recorded). A
@@ -329,7 +337,7 @@ test("hints: each row of the policy table", async (t) => {
 
 // The env token only seeds a start; the one MAL rejected doesn't seed the next start either (each
 // MCP client spawns its own process, so it would be replayed against MAL on every one).
-test("token state: a restart doesn't re-seed the env refresh token MAL rejected", async (t) => {
+test("token state: an env refresh token is single-use across restarts and logins", async (t) => {
   const storePath = join(tmpdir(), `mal-mcp-policy-${randomUUID()}.json`);
   t.after(() => rmSync(storePath, { force: true }));
   let tokenPosts = 0;
@@ -353,6 +361,12 @@ test("token state: a restart doesn't re-seed the env refresh token MAL rejected"
   await assert.rejects(() => start({ MAL_REFRESH_TOKEN: "R-env" }).getMyUserInfo());
   assert.equal(tokenPosts, 1, "the rejected env token is not sent again after a restart");
   assert.equal(start({ MAL_REFRESH_TOKEN: "R-env" }).isConfigured(), false);
+  // Single-use, not "last rejected": a later login whose own token dies doesn't revive it.
+  const store = new TokenStore(storePath, silentLogger());
+  store.save({ ...store.load()!, accessToken: "A2", refreshToken: "R2", expiresAt: 0 });
+  await assert.rejects(() => start({ MAL_REFRESH_TOKEN: "R-env" }).getMyUserInfo()); // R2 dies
+  assert.equal(tokenPosts, 2);
+  assert.equal(start({ MAL_REFRESH_TOKEN: "R-env" }).isConfigured(), false, "R-env not revived");
   assert.equal(
     start({ MAL_REFRESH_TOKEN: "R-new" }).isConfigured(),
     true,
