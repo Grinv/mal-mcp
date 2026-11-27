@@ -12,7 +12,7 @@
 // (lib/result.ts's jsonResult), so presentational choices (score 0, empty lists) are made here
 // explicitly; registerTools still checks every result against its outputSchema at runtime.
 import { z } from "zod";
-import { lenientArray, lenientDate, opt } from "./upstream.ts";
+import { lenientArray, lenientDate, opt, responseList } from "./upstream.ts";
 import type {
   animeDetailSchema,
   animeSummarySchema,
@@ -996,7 +996,7 @@ export type RawStack = z.output<typeof rawStackSchema>;
 // /stacks/{id} adds the entries; the list endpoints are read without them.
 export const rawStackFullSchema = rawStackSchema.extend({
   // Required (the spec lists it, and every stack checked live has it): it is the response.
-  entries: lenientArray(
+  entries: responseList(
     z.looseObject({
       mal_id: id(),
       position: opt(z.int().positive()),

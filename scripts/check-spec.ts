@@ -396,6 +396,9 @@ const EDGE_NUMBERS = [-1, 0, 1.5, 1e12];
 const EDGE_STRINGS = ["", "not a url or date"];
 let edgeCalls = 0;
 let floorCalls = 0;
+const toolRoutes = new Map<string, { args: Record<string, unknown>; routes: string[] }>();
+// A response whose own list is not `data` itself (the stack is an object holding its entries).
+const OWN_LIST: Record<string, string[]> = { "/stacks/{id}": ["data", "entries"] };
 {
   nullMode = false;
   const config = loadConfig({
@@ -416,6 +419,7 @@ let floorCalls = 0;
     const args = { ...(required.includes("id") ? { id: 1 } : {}), ...ARGS[tool.name] };
     fetched.clear();
     await client.callTool({ name: tool.name, arguments: args });
+    toolRoutes.set(tool.name, { args, routes: [...fetched] });
     for (const route of [...fetched]) {
       const schema = spec.paths[route]!.get.responses["200"]!.content["application/json"]!.schema;
       for (const path of leaves(sample(schema, ""))) {
@@ -438,29 +442,27 @@ let floorCalls = 0;
       }
     }
   }
-  // Floor: a response whose own `data` list has elements, none usable, has nothing to answer with
-  // and must be bad_response (lib/upstream.ts responseList) — never an empty answer. Catches an
-  // envelope built with the nested lenientArray instead.
-  for (const tool of (await client.listTools()).tools) {
-    if (NOT_TENRAI.test(tool.name)) continue;
-    const required = (tool.inputSchema as { required?: string[] }).required ?? [];
-    const args = { ...(required.includes("id") ? { id: 1 } : {}), ...ARGS[tool.name] };
-    override = undefined;
-    fetched.clear();
-    await client.callTool({ name: tool.name, arguments: args });
-    for (const route of [...fetched]) {
+  // Floor: a response whose own list has elements, none usable, has nothing to answer with and
+  // must be bad_response (lib/upstream.ts responseList), never an empty answer. Catches an envelope
+  // built with the nested lenientArray instead. Its own list is `data`, or the one under it.
+  for (const [tool, { args, routes: used }] of toolRoutes) {
+    for (const route of used) {
       const schema = spec.paths[route]!.get.responses["200"]!.content["application/json"]!.schema;
-      const data = (sample(schema, "") as { data?: unknown }).data;
-      if (!Array.isArray(data) || data.length === 0) continue;
-      override = { route, path: ["data"], value: data.map(() => 42) };
+      const path = OWN_LIST[route] ?? ["data"];
+      const list = path.reduce<unknown>(
+        (o, k) => (o as Record<string, unknown>)?.[k],
+        sample(schema, ""),
+      );
+      if (!Array.isArray(list) || list.length === 0) continue;
+      override = { route, path, value: list.map(() => 42) };
       floorCalls += 1;
-      const r = await client.callTool({ name: tool.name, arguments: args });
+      const r = await client.callTool({ name: tool, arguments: args });
       const problem = (r._meta as Record<string, { type?: string }> | undefined)?.[
         "io.github.Grinv.mal-mcp/problem"
       ];
       if (!problem?.type?.endsWith("#bad_response")) {
         failures.push(
-          `${tool.name}: ${route} with every data element malformed gave ${problem?.type ?? "an answer"}, not bad_response`,
+          `${tool}: ${route} with every ${path.join(".")} element malformed gave ${problem?.type ?? "an answer"}, not bad_response`,
         );
       }
     }

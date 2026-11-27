@@ -58,7 +58,8 @@ export type ApiErrorHint =
   | "refresh_token_rejected" // MAL refused the stored refresh token
   | "no_login_in_progress" // submit_mal_redirect with no login_mal pending
   | "oauth_state_mismatch" // a redirect from an older login_mal than the pending one
-  | "client_id_rejected"; // MAL's token endpoint says MAL_CLIENT_ID itself is wrong
+  | "client_id_rejected" // MAL says MAL_CLIENT_ID itself is wrong (derived, errors.ts)
+  | "fallback_client_id_rejected"; // Tenrai failed; the fallback couldn't run: same reason
 
 export interface ApiErrorOptions {
   code: ApiErrorCode;
@@ -129,14 +130,14 @@ export function parseUpstream<S extends z.ZodType>(
   return result.data;
 }
 
-/** Whether MAL rejected the Client ID itself, in any of the ways it says so (all captured live,
- *  fixtures/mal-live.json): the token endpoint's `invalid_client`, the API's `400 "Invalid client
- *  id"` (its `error` code is just bad_request, so the message decides), or its `403` without one. */
+/** Whether MAL rejected the Client ID itself, in the two ways it says so (both captured live with
+ *  a wrong id, fixtures/mal-live.json): the token endpoint's `invalid_client`, and the API's
+ *  `400 "Invalid client id"` (its `error` code is just bad_request, so the message decides). A
+ *  403 is not one: MAL sends it with no Client ID at all, and for other reasons too. */
 export function clientIdRejected(err: ApiError): boolean {
   if (err.credential !== "client_id") return false;
   return (
     err.upstreamError === "invalid_client" ||
-    err.code === "forbidden" ||
     (err.code === "bad_request" && /invalid client id/i.test(err.upstreamReason ?? ""))
   );
 }
@@ -212,14 +213,16 @@ export function redact(input: string): string {
       // form-encoded (no client_secret at all — mal-mcp is a secret-less PKCE
       // client), a raw upstream response body logged verbatim would slip past
       // the key=value pattern above without this.
-      // The same inside a JSON string — a body quoted in an error `message`, \"key\":\"value\"
-      // — whose quotes are escaped; first, so the plain pattern below can't half-match it.
+      // The same inside a JSON string, at any depth — a body quoted in an error `message` is
+      // \"key\":\"value\", quoted once more by a logger \\\"key\\\": ... The value ends at the
+      // same run of backslashes plus a quote, not preceded by another backslash (an escaped quote
+      // inside the value is a longer run), or where a cut body ends.
       .replace(
         new RegExp(
-          `\\\\"(${CREDENTIAL_KEYS})\\\\"\\s*:\\s*\\\\"(?:[^"\\\\]|\\\\[^"])*(?:\\\\")?`,
+          `(\\\\+)"(${CREDENTIAL_KEYS})\\1"\\s*:\\s*\\1"(?:(?!(?<!\\\\)\\1")[\\s\\S])*(?:\\1")?`,
           "gi",
         ),
-        '\\"$1\\":\\"***\\"',
+        '$1"$2$1":$1"***$1"',
       )
       // `"?`: a body cut mid-value (logs slice error bodies) has no closing quote, and the value
       // must still go.

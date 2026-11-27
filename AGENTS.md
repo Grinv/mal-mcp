@@ -334,26 +334,28 @@ mal.test.ts's "keeps the new login")
 **Hints — derived from facts** (result.ts `HINTS`; a hint is attached by
 `withHint()` or implied by an error's facts, never hand-built per endpoint)
 
-| Facts                                                                                                                        | Hint the agent reads                                                   |
-| ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| MAL rejects the Client ID: token endpoint `invalid_client`, API `400 "Invalid client id"` or `403` (`credential: client_id`) | `client_id_rejected`, instead of the "run login_mal" advice            |
-| the same on the official-API fallback                                                                                        | Tenrai's error, with `client_id_rejected` (not `fallback_also_failed`) |
-| the fallback fails any other way                                                                                             | Tenrai's error, with `fallback_also_failed`                            |
-| Tenrai's outage with no `MAL_CLIENT_ID` set                                                                                  | `client_id_would_help`                                                 |
-| a dead refresh token                                                                                                         | `refresh_token_rejected`, instead of the general advice                |
-| the same reply from a request that carried no Client ID                                                                      | no Client ID hint                                                      |
+| Facts                                                                                                                                                  | Hint the agent reads                                                                       |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------ |
+| MAL rejects the Client ID: token endpoint `invalid_client` or API `400 "Invalid client id"`, from a request that carried one (`credential: client_id`) | `client_id_rejected`, instead of the "run login_mal" advice                                |
+| the same on the official-API fallback                                                                                                                  | Tenrai's error and advice, with `fallback_client_id_rejected` (not `fallback_also_failed`) |
+| a `403` (MAL sends it with no Client ID, and for other reasons)                                                                                        | not a rejected Client ID: `fallback_also_failed` on the fallback                           |
+| the fallback fails any other way                                                                                                                       | Tenrai's error, with `fallback_also_failed`                                                |
+| Tenrai's outage with no `MAL_CLIENT_ID` set                                                                                                            | `client_id_would_help`                                                                     |
+| a dead refresh token                                                                                                                                   | `refresh_token_rejected`, instead of the general advice                                    |
+| the same reply from a request that carried no Client ID                                                                                                | no Client ID hint                                                                          |
 
 **Token state** (malAuth.ts `#state`: the one source of truth for the tokens)
 
-| Case                                                   | Outcome                                                                                  |
-| ------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
-| start, no token in the store                           | `#state` seeded from `MAL_ACCESS_TOKEN`/`MAL_REFRESH_TOKEN`, once                        |
-| start, a token in the store                            | the store wins                                                                           |
-| refreshing                                             | with the state's refresh token only — never the env copy                                 |
-| a login whose response carried no refresh token        | can't refresh; once its access token expires, log in again (the env token is not reused) |
-| a dead-token verdict                                   | the state's tokens cleared and persisted; nothing re-supplies them                       |
-| the state replaced while a refresh was in flight       | the newer state wins; its access token answers, no second refresh                        |
-| another process saved a newer pair to the shared store | adopted before refreshing, and after a dead-token verdict                                |
+| Case                                                        | Outcome                                                                                              |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| start, no token in the store                                | `#state` seeded from `MAL_ACCESS_TOKEN`/`MAL_REFRESH_TOKEN`, once                                    |
+| start, a token in the store                                 | the store wins                                                                                       |
+| refreshing                                                  | with the state's refresh token only — never the env copy                                             |
+| a login whose response carried no refresh token             | can't refresh; once its access token expires, log in again (the env token is not reused)             |
+| a dead-token verdict                                        | the state's tokens cleared and persisted, with the rejected one remembered; nothing re-supplies them |
+| restart after a dead verdict on the env `MAL_REFRESH_TOKEN` | that token is not seeded again; a different env token is                                             |
+| the state replaced while a refresh was in flight            | the newer state wins; its access token answers, no second refresh                                    |
+| another process saved a newer pair to the shared store      | adopted before refreshing, and after a dead-token verdict                                            |
 
 **Logs** (stderr; the logger redacts)
 

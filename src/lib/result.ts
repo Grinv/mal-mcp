@@ -176,6 +176,12 @@ const HINTS: Record<ApiErrorHint, { text: string; replacesAdvice?: true }> = {
       "stored login is kept.",
     replacesAdvice: true,
   },
+  // Not replacesAdvice: Tenrai's own advice (retry, check connectivity) still holds.
+  fallback_client_id_rejected: {
+    text:
+      "The official MAL API fallback couldn't be used: MyAnimeList doesn't recognize " +
+      "MAL_CLIENT_ID. Check it against your app at https://myanimelist.net/apiconfig.",
+  },
   oauth_state_mismatch: {
     text:
       "This redirect belongs to an earlier login_mal attempt. Open the newest authorize URL " +

@@ -34,7 +34,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - Recognize MyAnimeList's own answer for a spent or revoked refresh token, so the personal-list tools stop re-sending it and say to run `login_mal`; a wrong `MAL_CLIENT_ID` or a garbled token response no longer discards a valid login, and a login that finishes while a refresh is in flight is kept.
-- Tell the agent to fix `MAL_CLIENT_ID` when MyAnimeList rejects it at login or refresh, instead of to log in again.
+- Tell the agent to fix `MAL_CLIENT_ID` when MyAnimeList rejects it (at login, at refresh, or on the official-API fallback), instead of to log in again or retry.
+- Don't resend a `MAL_REFRESH_TOKEN` MyAnimeList rejected after the server restarts.
 - Don't send a personal-list update whose call was cancelled before it (or its retry) went out.
 - Explain a bad `submit_mal_redirect` paste (access denied, no `code`, blank) or a redirect from an earlier `login_mal` attempt, instead of reporting an internal error or a bare "rejected as invalid".
 - Report a personal-list page with no data as an upstream error instead of an empty list.

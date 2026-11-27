@@ -99,13 +99,15 @@ export class MalAuthManager {
     this.#oauthPort = config.oauthPort;
 
     // A store holding no token at all (what a rejected refresh leaves behind) counts as absent, so
-    // credentials set in the env afterwards are used instead of being shadowed by it.
+    // credentials set in the env afterwards are used instead of being shadowed by it — but not
+    // the very refresh token MAL rejected, still set in the env on the next start.
     const loaded = store?.load();
     const stored = loaded && (loaded.accessToken || loaded.refreshToken) ? loaded : undefined;
     this.#storeRefreshToken = loaded?.refreshToken;
+    const envRefresh = this.#auth.refreshToken;
     this.#state = stored ?? {
       accessToken: this.#auth.accessToken ?? "",
-      refreshToken: this.#auth.refreshToken ?? "",
+      refreshToken: envRefresh && envRefresh !== loaded?.rejectedRefreshToken ? envRefresh : "",
       // Unknown expiry for an env-provided token: trust it until a 401.
       expiresAt: this.#auth.accessToken ? Number.POSITIVE_INFINITY : 0,
     };
@@ -258,14 +260,18 @@ export class MalAuthManager {
         if (!retried && this.#adoptStoreUpdate()) {
           return this.#hasFreshAccessToken() ? this.#state.accessToken : this.#doRefresh(true);
         }
-        // A login (or another refresh) that finished while this request was in flight already
-        // replaced the token MAL just rejected: that state is newer, so use its access token
-        // (just obtained, even with no expiry given) rather than start another refresh.
-        if (this.#state !== before) return this.#state.accessToken || this.#doRefresh(true);
+        // A login that finished while this request was in flight already replaced the token MAL
+        // just rejected: that state is newer, so its (just obtained) access token answers.
+        if (this.#state !== before) return this.#state.accessToken;
         // Drop the dead token so the next personal-list call fails fast with the same advice
         // instead of replaying this exchange against MAL every time (nothing re-supplies it:
         // #refreshToken reads only the state).
-        this.#state = { ...this.#state, accessToken: "", refreshToken: "", expiresAt: 0 };
+        this.#state = {
+          accessToken: "",
+          refreshToken: "",
+          expiresAt: 0,
+          rejectedRefreshToken: refreshToken,
+        };
         this.#persist();
         throw new ApiError({
           code: "unauthorized",

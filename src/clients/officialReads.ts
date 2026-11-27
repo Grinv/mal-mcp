@@ -187,8 +187,9 @@ export class OfficialReadsClient {
     // at each of this class's four `#http.getJson()` call sites.
     this.#http = malApiHttpClient(config, logger, {
       ...withThrottle(MIN_INTERVAL_MS),
-      credential: "client_id",
-      ...(this.#clientId ? { defaultHeaders: { "X-MAL-CLIENT-ID": this.#clientId } } : {}),
+      ...(this.#clientId
+        ? { defaultHeaders: { "X-MAL-CLIENT-ID": this.#clientId }, credential: "client_id" }
+        : {}),
     });
     this.#logger = logger;
   }

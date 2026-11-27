@@ -121,7 +121,7 @@ export async function withFallback<T>(
       // answer: a rejected MAL_CLIENT_ID (fixable), or just that it failed too.
       throw withHint(
         err,
-        clientIdRejected(fallbackErr) ? "client_id_rejected" : "fallback_also_failed",
+        clientIdRejected(fallbackErr) ? "fallback_client_id_rejected" : "fallback_also_failed",
         `${err.message} (the official MAL API fallback also failed)`,
       );
     }

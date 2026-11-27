@@ -77,16 +77,15 @@ export class HttpClient {
 
   async #request(path: string, options: RequestOptions): Promise<unknown> {
     const url = this.#buildUrl(path, options.query);
-    // An explicit signal, else the current tool call's (lib/cancel.ts) — but only for a GET.
-    // RFC 9110: a GET is safe, so abandoning it loses nothing. Any other method may change
-    // state the server has already applied by the time we'd abort: MAL rotates the refresh
-    // token on every refresh, so an aborted token request would spend the old token and drop
-    // the new one, logging the user out. A cancel never abandons those (a timeout still ends them).
+    // The call's signal (an explicit one, else the current tool call's, lib/cancel.ts) cuts every
+    // wait (the rate-limit queue, retry backoff) and stops a new attempt from going out, for any
+    // method: a non-GET whose call was cancelled before an attempt was sent isn't sent (it would
+    // change the user's data for nobody). Only a GET's own in-flight attempt is abandoned with it
+    // (RFC 9110: safe). A sent non-GET always gets its answer: MAL rotates the refresh token on
+    // every refresh, so an aborted token request would spend the old token and drop the new one,
+    // logging the user out (a timeout still ends it). A shared non-GET (the token refresh) runs
+    // under no caller's signal at all.
     const isGet = (options.method ?? "GET") === "GET";
-    // Two signals. The call's cuts every wait (the rate-limit queue, retry backoff) and stops a
-    // new attempt from going out — for any method: a non-GET whose call was cancelled before an
-    // attempt was sent isn't sent (it would change the user's data for nobody). Only a GET's own
-    // in-flight attempt is abandoned with it; a sent non-GET always gets its answer.
     const call = options.signal ?? callSignal.getStore();
     const signal = isGet ? call : undefined;
     options = { ...options, signal };

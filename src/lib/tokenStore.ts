@@ -12,6 +12,9 @@ export interface TokenState {
   refreshToken: string;
   /** Epoch milliseconds at which the access token expires. */
   expiresAt: number;
+  /** The refresh token MAL last rejected (dead, so harmless to keep): a restart must not seed
+   *  the state from the same MAL_REFRESH_TOKEN again (malAuth.ts). */
+  rejectedRefreshToken?: string;
 }
 
 export class TokenStore {

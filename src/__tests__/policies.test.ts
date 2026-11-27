@@ -119,6 +119,11 @@ const VERDICTS: [label: string, reply: () => Response, dead: boolean, hint?: str
     false,
   ],
   ["bad_response (a 200 that isn't a token)", () => new Response("<html>", { status: 200 }), false],
+  [
+    "bad_response (a JSON 200 with no access_token)",
+    () => jsonResponse({ token_type: "Bearer" }),
+    false,
+  ],
 ];
 for (const [label, reply, dead, hint] of VERDICTS) {
   test(`refresh token verdict: ${label} -> ${dead ? "dead" : "kept"}`, async (t) => {
@@ -143,8 +148,9 @@ for (const [label, reply, dead, hint] of VERDICTS) {
       () => undefined,
       (e: unknown) => e,
     );
-    const stored = (JSON.parse(readFileSync(storePath, "utf8")) as TokenState).refreshToken;
-    assert.equal(stored, dead ? "" : "R");
+    const stored = JSON.parse(readFileSync(storePath, "utf8")) as TokenState;
+    assert.equal(stored.refreshToken, dead ? "" : "R");
+    assert.equal(stored.accessToken, dead ? "" : "old", "the access token goes with a dead one");
     assert.equal((err as ApiError).hint, dead ? "refresh_token_rejected" : undefined);
     // An implied hint is what the agent reads (toProblem derives it from the error's facts).
     if (hint === "client_id_rejected") {
@@ -252,6 +258,11 @@ test("logs: the size, kind and cause-chain rows", async (t) => {
 test("logs: a credential escaped inside a JSON string is masked", () => {
   const quoted = String.raw`{"message":"{\"refresh_token\":\"R-secret\"}"}`;
   assert.ok(!redact(quoted).includes("R-secret"));
+  // Quoted once more (a logger stringifying a message that holds an escaped body).
+  const twice = JSON.stringify({
+    m: JSON.stringify({ m: JSON.stringify({ access_token: "A-secret" }) }),
+  });
+  assert.ok(!redact(twice).includes("A-secret"));
 });
 
 // Hints come from facts: which credential the request carried plus MAL's reply (recorded). A
@@ -273,17 +284,16 @@ test("hints: each row of the policy table", async (t) => {
   };
   const hintOf = (err: unknown) => toProblem(err, silentLogger()).detail;
 
-  for (const name of ["official-wrong-client-id", "no-client-id"]) {
-    const err = (await fallbackWith(name)) as ApiError;
-    assert.equal(err.code, "server_error", `${name}: still Tenrai's error`);
-    assert.equal(
-      err.hint,
-      "client_id_rejected",
-      `${name}: the Client ID hint, not fallback_also_failed`,
-    );
+  const wrongId = (await fallbackWith("official-wrong-client-id")) as ApiError;
+  assert.equal(wrongId.code, "server_error", "still Tenrai's error");
+  assert.equal(wrongId.hint, "fallback_client_id_rejected");
+  assert.match(hintOf(wrongId), /Please retry later/, "Tenrai's advice kept");
+  assert.doesNotMatch(hintOf(wrongId), /login/i, "nothing about logging in on a read");
+  // A 403 is not a rejected Client ID (MAL sends it without one, and for other reasons).
+  for (const name of ["no-client-id", "anime-not-found"]) {
+    const other = (await fallbackWith(name)) as ApiError;
+    assert.equal(other.hint, "fallback_also_failed", `${name}: the fallback failing another way`);
   }
-  const other = (await fallbackWith("anime-not-found")) as ApiError;
-  assert.equal(other.hint, "fallback_also_failed", "the fallback failing any other way");
 
   const noClientId = await withFallback(
     silentLogger(),
@@ -314,5 +324,38 @@ test("hints: each row of the policy table", async (t) => {
     hintOf(sameTextNoClientId),
     /MAL_CLIENT_ID/,
     "no Client ID, no Client ID hint",
+  );
+});
+
+// The env token only seeds a start; the one MAL rejected doesn't seed the next start either (each
+// MCP client spawns its own process, so it would be replayed against MAL on every one).
+test("token state: a restart doesn't re-seed the env refresh token MAL rejected", async (t) => {
+  const storePath = join(tmpdir(), `mal-mcp-policy-${randomUUID()}.json`);
+  t.after(() => rmSync(storePath, { force: true }));
+  let tokenPosts = 0;
+  installFetch(
+    t,
+    mockFetch((url) => {
+      if (!url.includes("/oauth2/token"))
+        return jsonResponse({ error: "invalid_token" }, { status: 401 });
+      tokenPosts += 1;
+      return real("token-refresh-garbage")();
+    }),
+  );
+  const start = (env: Record<string, string>) =>
+    new MalClient(
+      loadConfig({ MAL_CLIENT_ID: "cid", HTTP_RETRIES: "0", ...env }),
+      silentLogger(),
+      new TokenStore(storePath, silentLogger()),
+    );
+  await assert.rejects(() => start({ MAL_REFRESH_TOKEN: "R-env" }).getMyUserInfo());
+  assert.equal(tokenPosts, 1);
+  await assert.rejects(() => start({ MAL_REFRESH_TOKEN: "R-env" }).getMyUserInfo());
+  assert.equal(tokenPosts, 1, "the rejected env token is not sent again after a restart");
+  assert.equal(start({ MAL_REFRESH_TOKEN: "R-env" }).isConfigured(), false);
+  assert.equal(
+    start({ MAL_REFRESH_TOKEN: "R-new" }).isConfigured(),
+    true,
+    "a new env token is used",
   );
 });
