@@ -172,6 +172,12 @@ const HINTS: Record<ApiErrorHint, { text: string; replacesAdvice?: true }> = {
       "automatically: run login_mal.",
     replacesAdvice: true,
   },
+  refresh_token_other_client: {
+    text:
+      "The stored refresh token was issued for a different MAL_CLIENT_ID than the one set: " +
+      "set the Client ID it was issued for, or run login_mal to log in with this one.",
+    replacesAdvice: true,
+  },
   no_login_in_progress: { text: "No login is in progress: run login_mal first." },
   client_id_rejected: {
     text: `${CLIENT_ID_UNKNOWN} Logging in again won't help until it's fixed; a stored login is kept.`,

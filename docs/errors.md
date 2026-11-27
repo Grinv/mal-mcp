@@ -73,7 +73,9 @@ revoked. When the stored refresh token itself was refused, `detail` says so:
 only `login_mal` helps then. When MyAnimeList doesn't recognize
 `MAL_CLIENT_ID` itself, `detail` says that instead: fix the Client ID —
 logging in again would fail the same way, and a stored login is kept.
-Otherwise run `login_mal`, or (only before any token file exists) set
+When the stored refresh token was issued under a different `MAL_CLIENT_ID`,
+`detail` says that: set the Client ID it was issued for (the login is kept),
+or run `login_mal` with this one. Otherwise run `login_mal`, or (only before any token file exists) set
 `MAL_CLIENT_ID` + `MAL_REFRESH_TOKEN`. See [auth.md](auth.md).
 
 ## forbidden

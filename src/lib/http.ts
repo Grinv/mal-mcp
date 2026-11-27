@@ -206,6 +206,8 @@ export class HttpClient {
 interface UpstreamErrorBody {
   message?: string;
   error?: string;
+  /** OAuth servers' diagnosis behind a generic message (MAL: "Token is not linked to client"). */
+  hint?: string;
 }
 
 async function toHttpError(res: Response, credential?: Credential): Promise<ApiError> {
@@ -220,7 +222,8 @@ async function toHttpError(res: Response, credential?: Credential): Promise<ApiE
   const body = parseErrorBody(raw);
   // Capped at 500 chars (a `message` can be a stack dump) — redacted first: a credential cut in
   // half is no longer its value, and nothing downstream could mask it (errors.ts redact).
-  const reason = body?.message ? redact(body.message).slice(0, 500) || undefined : undefined;
+  const stated = body?.message && body.hint ? `${body.message} (${body.hint})` : body?.message;
+  const reason = stated ? redact(stated).slice(0, 500) || undefined : undefined;
   const logged = reason ?? redact(raw).slice(0, 500);
   const retryAfter = parseRetryAfter(res.headers.get("retry-after"));
   return new ApiError({
@@ -244,6 +247,7 @@ function parseErrorBody(raw: string): UpstreamErrorBody | undefined {
     return {
       message: typeof rec.message === "string" ? rec.message : undefined,
       error: typeof rec.error === "string" ? rec.error : undefined,
+      hint: typeof rec.hint === "string" ? rec.hint : undefined,
     };
   } catch {
     return undefined; // not JSON — caller falls back to the raw body

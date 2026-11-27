@@ -111,6 +111,12 @@ const VERDICTS: [label: string, reply: () => Response, dead: boolean, hint?: str
     false,
     "client_id_rejected",
   ],
+  [
+    "401 invalid_request, token issued under another Client ID (real)",
+    real("token-refresh-other-client"),
+    false,
+    "refresh_token_other_client",
+  ],
   ["5xx", () => jsonResponse({ error: "boom" }, { status: 503 }), false],
   [
     "network",
@@ -132,6 +138,7 @@ for (const [label, reply, dead, hint] of VERDICTS) {
     t.after(() => rmSync(storePath, { force: true }));
     const store = new TokenStore(storePath, silentLogger());
     store.save({ accessToken: "old", refreshToken: "R", expiresAt: 0 });
+    const logger = recordingLogger();
     installFetch(
       t,
       mockFetch((url) =>
@@ -142,7 +149,7 @@ for (const [label, reply, dead, hint] of VERDICTS) {
     );
     const client = new MalClient(
       loadConfig({ MAL_CLIENT_ID: "cid", MAL_REFRESH_TOKEN: "R", HTTP_RETRIES: "0" }),
-      silentLogger(),
+      logger,
       store,
     );
     const err = await client.getMyUserInfo().then(
@@ -152,11 +159,24 @@ for (const [label, reply, dead, hint] of VERDICTS) {
     const stored = JSON.parse(readFileSync(storePath, "utf8")) as TokenState;
     assert.equal(stored.refreshToken, dead ? "" : "R");
     assert.equal(stored.accessToken, dead ? "" : "old", "the access token goes with a dead one");
-    assert.equal((err as ApiError).hint, dead ? "refresh_token_rejected" : undefined);
-    // An implied hint is what the agent reads (toProblem derives it from the error's facts).
+    // Attached by malAuth, except client_id_rejected: toProblem derives that from the facts.
+    const attached = dead
+      ? "refresh_token_rejected"
+      : hint === "client_id_rejected"
+        ? undefined
+        : hint;
+    assert.equal((err as ApiError).hint, attached);
     if (hint === "client_id_rejected") {
       assert.match(toProblem(err, silentLogger()).detail, /doesn't recognize MAL_CLIENT_ID/);
     }
+    if (hint === "refresh_token_other_client") {
+      assert.match(toProblem(err, silentLogger()).detail, /issued for a different MAL_CLIENT_ID/);
+    }
+    // Ending the login is never silent: the emptied store now outranks any env token.
+    assert.equal(
+      logger.lines.some((l) => l.includes("cleared the stored tokens")),
+      dead,
+    );
   });
 }
 

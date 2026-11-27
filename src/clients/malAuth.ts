@@ -6,7 +6,7 @@
 import { z } from "zod";
 import { HttpClient } from "../lib/http.ts";
 import { formBody } from "./httpClients.ts";
-import { ApiError, secret } from "../lib/errors.ts";
+import { ApiError, secret, withHint } from "../lib/errors.ts";
 import { callSignal, cancelledError, raceAbort } from "../lib/cancel.ts";
 import { TokenStore, type TokenState } from "../lib/tokenStore.ts";
 import {
@@ -45,8 +45,15 @@ function errMsg(err: unknown): string {
 function isDeadRefreshToken(err: ApiError): boolean {
   return (
     err.upstreamError === "invalid_grant" ||
-    (err.upstreamError === "invalid_request" && err.status === 401)
+    (err.upstreamError === "invalid_request" && err.status === 401 && !isOtherClientsToken(err))
   );
+}
+
+/** MAL's same `401 invalid_request` for a live refresh token issued under another Client ID: only
+ *  its `hint` tells the two apart (both captured live, fixtures/mal-live.json). The token still
+ *  works with the Client ID it was issued for, so it is kept, like `invalid_client`. */
+function isOtherClientsToken(err: ApiError): boolean {
+  return /not linked to client/i.test(err.upstreamReason ?? "");
 }
 
 // A token request is never abandoned on a cancel (lib/http.ts), but a timeout still ends it — and
@@ -270,6 +277,12 @@ export class MalAuthManager {
       // nothing about the token, and discarding it would log the user out: an outage (a 5xx, a
       // dropped connection, a 200 whose body isn't a token) or `invalid_client` (a wrong
       // MAL_CLIENT_ID — fix the env var and the stored token still works).
+      if (err instanceof ApiError && isOtherClientsToken(err)) {
+        this.#logger.warn(
+          `MyAnimeList refused the refresh token for this MAL_CLIENT_ID: ${err.message}`,
+        );
+        throw withHint(err, "refresh_token_other_client");
+      }
       if (err instanceof ApiError && isDeadRefreshToken(err)) {
         // MAL rotates the refresh token on every use, so another process that spent this same
         // token a moment earlier makes ours fail. If it saved the new pair, carry on with that;
@@ -288,11 +301,16 @@ export class MalAuthManager {
         // #refreshToken reads only the state).
         this.#state = { accessToken: "", refreshToken: "", expiresAt: 0 };
         this.#persist();
+        // Logged: it ends the login, and the emptied store now outranks any env token.
+        this.#logger.warn(
+          `MyAnimeList rejected the refresh token (${err.message}); cleared the stored tokens — run login_mal`,
+        );
         throw new ApiError({
           code: "unauthorized",
           message:
             "MyAnimeList rejected the stored refresh token; it has expired or been revoked. " +
             "Run the login_mal tool to re-authorize.",
+          upstreamReason: err.upstreamReason,
           hint: "refresh_token_rejected",
           cause: err,
         });

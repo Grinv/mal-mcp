@@ -328,6 +328,7 @@ mal.test.ts's "keeps the new login")
 | `401 invalid_request` (MAL's real reply)                         | dead, as above                                                                                       |
 | `400 invalid_request` (any malformed request)                    | not dead: kept                                                                                       |
 | `401 invalid_client` (a wrong `MAL_CLIENT_ID`)                   | not dead: kept; the agent is told to fix `MAL_CLIENT_ID` (`client_id_rejected`), not to log in again |
+| `401 invalid_request`, hint "Token is not linked to client"      | not dead (issued under another Client ID): kept; `refresh_token_other_client`                        |
 | 5xx, network, `bad_response` (a timeout is the same outage path) | not dead: kept                                                                                       |
 | a login or refresh finished while it was in flight               | the newer state wins, whether this one succeeded or was rejected (see Token state)                   |
 
@@ -342,6 +343,7 @@ mal.test.ts's "keeps the new login")
 | the fallback fails any other way                                                                                                                       | Tenrai's error, with `fallback_also_failed`                                                |
 | Tenrai's outage with no `MAL_CLIENT_ID` set                                                                                                            | `client_id_would_help`                                                                     |
 | a dead refresh token                                                                                                                                   | `refresh_token_rejected`, instead of the general advice                                    |
+| a refresh token issued under another Client ID                                                                                                         | `refresh_token_other_client`, instead of the general advice                                |
 | the same reply from a request that carried no Client ID                                                                                                | no Client ID hint                                                                          |
 
 **Token state** (malAuth.ts `#state`: the one source of truth for the tokens)
@@ -366,6 +368,7 @@ mal.test.ts's "keeps the new login")
 | an error body                                                                                 | at most 500 chars, redacted before the cut (half a credential is no longer its value)                                                             |
 | a credential this process holds (Client ID, env/stored/issued tokens, PKCE verifier and code) | masked by value wherever it appears, in any encoding (`secret()` registers it where it comes in); text is never masked by guessing from key names |
 | `bad_response`                                                                                | logged where it happens (HttpClient), once — so also when covered                                                                                 |
+| a dead-token verdict (the login ends)                                                         | warned, with MAL's reason                                                                                                                         |
 | `unknown` status                                                                              | logged by `toProblem()`                                                                                                                           |
 | anything else thrown (our bug)                                                                | `internal`, logged with stack and cause chain                                                                                                     |
 | malformed elements dropped                                                                    | count and path, shown or not                                                                                                                      |
