@@ -23,8 +23,8 @@ export function opt<T extends z.ZodType>(schema: T) {
 }
 
 interface LenientOptions {
-  /** A response's own list (`data`): if every element of several is malformed, that's systematic
-   *  drift, not a few bad entries — fail the response (bad_response, so the fallback or a cached copy can
+  /** A response's own list (`data`): if no element is usable, the response has nothing to answer
+   *  with — fail it (bad_response, so the fallback or a cached copy can
    *  cover it) instead of answering an empty list. Not for nested lists, where one bad genre
    *  must not cost its entry. */
   floor?: boolean;
@@ -60,8 +60,9 @@ export function lenientArray<T extends z.ZodType>(
       kept.push(result.data);
       note(visible ? own : { unshownDrops: (own.dropped ?? 0) + (own.unshownDrops ?? 0) });
     }
-    // More than one element, all malformed: drift. A lone bad entry is just a bad entry.
-    if (floor && items.length > 1 && kept.length === 0) {
+    // Elements, none usable: the response has nothing to answer with, so it is unreadable — the
+    // fallback or a cached copy may answer instead of an empty result (a lone element included).
+    if (floor && items.length > 0 && kept.length === 0) {
       ctx.addIssue({ code: "custom", message: `all ${items.length} elements are malformed` });
       return z.NEVER;
     }

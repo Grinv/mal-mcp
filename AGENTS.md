@@ -195,9 +195,11 @@ npm run check:spec     # Tenrai shapers vs notes/tenrai-openapi-spec.json (run a
     code the upstream really sends, checked live, not the one a spec names.
     "The refresh token is dead" is OAuth's `error` code
     (`ApiError.upstreamError`): RFC 6749 says `invalid_grant`, but MAL sends
-    `401 invalid_request` for it (captured 2026-11-22). Not "a 400/401"
-    (`invalid_client` is a wrong `MAL_CLIENT_ID`), and not "not retryable"
-    (`bad_response` isn't either). Before discarding state on such a verdict,
+    `401 invalid_request` for it (captured 2026-11-22) — and `400
+invalid_request` for any malformed request, so for that one code the
+    status is part of the verdict (malAuth.ts's `isDeadRefreshToken`). Not
+    "any 400/401" (`invalid_client` is a wrong `MAL_CLIENT_ID`), and not "not
+    retryable" (`bad_response` isn't either). Before discarding state on such a verdict,
     check it is still the state the verdict was about: a login that finished
     meanwhile replaced it. Test such handling on what MAL really sends:
     `src/__tests__/fixtures/mal-live.json` holds responses captured live with

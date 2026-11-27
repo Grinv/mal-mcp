@@ -95,11 +95,12 @@ test("lenientArray notes only drops the shaper would have shown", () => {
   assert.deepEqual(notesOf(lenientArray(item, { shown: 3 }), three), { dropped: 1 });
 });
 
-// One element, malformed, is a bad entry, not systematic drift: noted, not a failed response.
-test("lenientArray floor leaves a lone malformed element to a noted drop", () => {
+// No usable element means nothing to answer with, a lone element included: bad_response, so the
+// fallback or a cached copy can answer instead of "empty, 1 entry left out".
+test("lenientArray floor fails a list whose only element is malformed", () => {
   const list = z.looseObject({ data: lenientArray(item, { floor: true }) });
-  const notes: CallNotes = {};
-  const out = callNotes.run(notes, () => parseUpstream(list, { data: [{ mal_id: "1" }] }, "anime"));
-  assert.deepEqual(out, { data: [] });
-  assert.deepEqual(notes, { dropped: 1 });
+  assert.throws(
+    () => parseUpstream(list, { data: [{ mal_id: "1" }] }, "anime"),
+    (err: unknown) => err instanceof ApiError && err.code === "bad_response",
+  );
 });

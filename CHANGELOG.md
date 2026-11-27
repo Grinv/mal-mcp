@@ -40,7 +40,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Show sub-minute episode durations from the official MAL API as seconds instead of "0 min per ep".
 - Describe `get_seasonal_anime`/`get_upcoming_season`'s `sort`: it defaults to descending, so pass `asc` to get the best `rank`/`popularity` first.
 - Return `get_anime_episodes`' episodes again: Tenrai now sends a null episode image, which made every episode fail its schema and the list come back empty.
-- Stop a cancelled tool call's Tenrai requests, retries and rate-limit queue wait, so it no longer delays the calls after it.
+- Stop a cancelled tool call's Tenrai requests, retries and rate-limit queue wait, so it no longer delays the calls after it; a cancelled personal-list call also stops waiting for a token refresh, which still completes.
 - Fall back to the official MAL API (or a recent cached copy) when Tenrai's data no longer matches its expected shape, instead of reporting an internal error.
 - Stop serving a cached anime, manga, character, person or other entry after Tenrai answered that it no longer exists (or that the request was invalid): an old copy now stands in only while Tenrai can't answer, and for at most a day past its expiry.
 

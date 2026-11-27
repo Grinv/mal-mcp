@@ -56,6 +56,14 @@
         "message": "",
         "error": "forbidden"
       }
+    },
+    "token-refresh-malformed": {
+      "status": 400,
+      "body": {
+        "error": "invalid_request",
+        "message": "The request is missing a required parameter, includes an invalid parameter value, includes a parameter more than once, or is otherwise malformed.",
+        "hint": "Check the `refresh_token` parameter"
+      }
     }
   }
 }

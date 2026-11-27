@@ -720,14 +720,40 @@ test("a cancelled call stops waiting for a slow refresh, which still completes",
       pending,
       (err: unknown) => err instanceof ApiError && err.code === "cancelled",
     );
-    assert.ok(Date.now() - abortedAt < 50, "released at once");
+    // The refresh is still held (it never answered), so anything near its wait would be a hang.
+    assert.ok(Date.now() - abortedAt < 1000, "released without waiting for the refresh");
     release();
-    await new Promise((r) => setTimeout(r, 20));
-    const persisted = JSON.parse(readFileSync(storePath, "utf8")) as TokenState;
-    assert.equal(persisted.refreshToken, "R2", "the refresh still completed and was stored");
+    // Wait for the refresh to land instead of guessing how long that takes on a slow runner.
+    const stored = () => (JSON.parse(readFileSync(storePath, "utf8")) as TokenState).refreshToken;
+    for (let i = 0; i < 200 && stored() !== "R2"; i++) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(stored(), "R2", "the refresh still completed and was stored");
   } finally {
     rmSync(storePath, { force: true });
   }
+});
+
+// A caller that already cancelled must not start a refresh: it rotates the token for nobody, and
+// its failure would then be an unhandled rejection.
+test("an already-cancelled call starts no refresh", async (t) => {
+  let tokenPosts = 0;
+  installFetch(
+    t,
+    mockFetch((url) => {
+      if (url.includes("/oauth2/token")) tokenPosts += 1;
+      return jsonResponse({ error: "boom" }, { status: 503 });
+    }),
+  );
+  const client = new MalClient(
+    loadConfig({ MAL_CLIENT_ID: "cid", MAL_REFRESH_TOKEN: "R" }),
+    silentLogger(),
+  );
+  const call = new AbortController();
+  call.abort();
+  await assert.rejects(
+    callSignal.run(call.signal, () => client.getMyUserInfo()),
+    (err: unknown) => err instanceof ApiError && err.code === "cancelled",
+  );
+  assert.equal(tokenPosts, 0);
 });
 
 describe("token store shared by several server processes", () => {
@@ -1230,7 +1256,7 @@ describe("recorded MAL responses", () => {
   // MAL's generic "malformed request" shares the code `invalid_request` but answers 400: it says
   // nothing about the token, so the token stays.
   test("MAL's 400 invalid_request (a malformed request) keeps the refresh token", async (t) => {
-    const { err, stored } = await refreshWith(t, "token-code-garbage");
+    const { err, stored } = await refreshWith(t, "token-refresh-malformed");
     assert.ok(err instanceof ApiError && err.hint !== "refresh_token_rejected");
     assert.equal(stored, "R");
   });

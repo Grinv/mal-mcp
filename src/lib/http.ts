@@ -69,7 +69,7 @@ export class HttpClient {
     }
     const left = (seen.dropped ?? 0) + (seen.unshownDrops ?? 0);
     if (left) this.#opts.logger.warn(`left out ${left} malformed entries of ${path}`);
-    note(seen);
+    note({ ...seen, unshownDrops: undefined }); // the agent's record: only what it would see
     return data;
   }
 
@@ -170,7 +170,7 @@ export class HttpClient {
         // redact() no longer recognizes (a token without its closing quote).
         const kind = text.trimStart().startsWith("<") ? ", HTML" : "";
         this.#opts.logger.warn(
-          `Upstream returned invalid JSON for ${url} (${text.length} bytes${kind})`,
+          `Upstream returned invalid JSON for ${url} (${text.length} chars${kind})`,
         );
         throw new ApiError({
           code: "bad_response",

@@ -96,3 +96,11 @@ test("parseUpstream: anything the schema rejects is the upstream's bad_response"
   );
   assert.equal(isOutage(new Error("bug")), false);
 });
+
+// Logs slice error bodies, so a credential can arrive cut before its closing quote; it must
+// still be masked (the old pattern needed the quote and let the token prefix through).
+test("redact masks a JSON credential cut before its closing quote", () => {
+  const cut = '{"token_type":"Bearer","access_token":"eyJ0eXAiOiJKV1QiLCJhbGciOi';
+  assert.ok(!redact(cut).includes("eyJ0eXAi"));
+  assert.match(redact(cut), /"access_token":"\*\*\*"/);
+});

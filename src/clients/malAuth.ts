@@ -7,7 +7,7 @@ import { z } from "zod";
 import { HttpClient } from "../lib/http.ts";
 import { formBody } from "./httpClients.ts";
 import { ApiError } from "../lib/errors.ts";
-import { callSignal, raceAbort } from "../lib/cancel.ts";
+import { callSignal, cancelledError, raceAbort } from "../lib/cancel.ts";
 import { TokenStore, type TokenState } from "../lib/tokenStore.ts";
 import {
   buildAuthorizeUrl,
@@ -201,13 +201,21 @@ export class MalAuthManager {
   }
 
   #refresh(): Promise<string> {
+    const signal = callSignal.getStore();
+    // A caller that already cancelled starts nothing (a refresh rotates the token).
+    if (signal?.aborted) return Promise.reject(cancelledError());
     // Coalesce concurrent refreshes into one in-flight request.
-    this.#refreshing ??= this.#doRefresh().finally(() => {
-      this.#refreshing = undefined;
-    });
+    if (!this.#refreshing) {
+      this.#refreshing = this.#doRefresh().finally(() => {
+        this.#refreshing = undefined;
+      });
+      // Its outcome reaches every caller still waiting; if all of them cancelled, nobody is, and
+      // a failure must not surface as an unhandled rejection.
+      this.#refreshing.catch(() => {});
+    }
     // The refresh itself always runs to its end (a POST; others may wait on it too), but a
     // caller that cancelled stops waiting for it.
-    return raceAbort(this.#refreshing, callSignal.getStore());
+    return raceAbort(this.#refreshing, signal);
   }
 
   async #doRefresh(retried = false): Promise<string> {
@@ -239,10 +247,11 @@ export class MalAuthManager {
     } catch (err) {
       // MAL's verdict that the refresh token is dead reaches the agent as "The request was
       // rejected as invalid" — no hint that re-authorizing is the fix — so restate it as
-      // `unauthorized`, which carries the login_mal guidance. Only for that verdict, read from
-      // OAuth's `error` code: RFC 6749 §5.2 names it `invalid_grant`, but MAL itself answers a
+      // `unauthorized`, which carries the login_mal guidance. Only for that verdict
+      // (isDeadRefreshToken): RFC 6749 §5.2 names it `invalid_grant`, but MAL itself answers a
       // spent, revoked or garbage refresh token with `401 {"error":"invalid_request","message":
-      // "The refresh token is invalid."}` (captured live, 2026-11-22). Anything else says
+      // "The refresh token is invalid."}` (captured live) — and a malformed request with that
+      // same code at 400, so for `invalid_request` the status decides. Anything else says
       // nothing about the token, and discarding it would log the user out: an outage (a 5xx, a
       // dropped connection, a 200 whose body isn't a token) or `invalid_client` (a wrong
       // MAL_CLIENT_ID — fix the env var and the stored token still works).

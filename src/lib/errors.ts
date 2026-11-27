@@ -177,6 +177,8 @@ export function redact(input: string): string {
       // form-encoded (no client_secret at all — mal-mcp is a secret-less PKCE
       // client), a raw upstream response body logged verbatim would slip past
       // the key=value pattern above without this.
-      .replace(new RegExp(`"(${CREDENTIAL_KEYS})"\\s*:\\s*"[^"]*"`, "gi"), '"$1":"***"')
+      // `"?`: a body cut mid-value (logs slice error bodies) has no closing quote, and the value
+      // must still go.
+      .replace(new RegExp(`"(${CREDENTIAL_KEYS})"\\s*:\\s*"[^"]*"?`, "gi"), '"$1":"***"')
   );
 }
