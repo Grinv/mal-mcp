@@ -8,7 +8,7 @@
 //   - manual paste of the redirected URL (works everywhere, incl. SSH/remote/
 //     headless where localhost isn't reachable from the user's browser).
 // Both paths converge on the same code→token exchange.
-import { ToolError } from "./errors.ts";
+import { secret, ToolError } from "./errors.ts";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
@@ -71,6 +71,7 @@ export function extractCode(redirect: string): string {
       );
     }
     const code = params.get("code");
+    secret(code ?? undefined);
     if (code) return code;
     throw new ToolError(
       "invalid_arguments",
@@ -136,6 +137,7 @@ export async function listenForCode(opts: {
         return;
       }
       code = url.searchParams.get("code");
+      secret(code ?? undefined);
       state = url.searchParams.get("state");
       denied = url.searchParams.get("error");
     } catch {

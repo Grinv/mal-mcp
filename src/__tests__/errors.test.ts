@@ -1,3 +1,4 @@
+import { inspect } from "node:util";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { z } from "zod";
@@ -7,6 +8,7 @@ import {
   classifyStatus,
   isOutage,
   redact,
+  secret,
   type ApiErrorCode,
 } from "../lib/errors.ts";
 
@@ -45,28 +47,6 @@ test("retryable and outage follow each code's kind", () => {
   assert.equal(isOutage(new Error("x")), false);
 });
 
-test("redact removes bearer tokens and credential params", () => {
-  assert.equal(redact("Authorization: Bearer abc.def-123=="), "Authorization: Bearer ***");
-  assert.match(redact("grant&refresh_token=SECRET&x=1"), /refresh_token=\*\*\*/);
-  assert.ok(!redact("client_secret=zzz999").includes("zzz999"));
-  assert.ok(!redact("access_token=TOK").includes("TOK"));
-});
-
-test("redact removes JSON-style credential fields", () => {
-  assert.ok(!redact('{"client_secret":"SECRET123"}').includes("SECRET123"));
-  assert.ok(!redact('{"access_token":"TOK","refresh_token":"REF"}').includes("TOK"));
-  assert.ok(!redact('{"access_token":"TOK","refresh_token":"REF"}').includes("REF"));
-});
-
-test("redact removes the PKCE code_verifier and the X-MAL-CLIENT-ID header", () => {
-  assert.ok(!redact("grant&code_verifier=VERIF123&x=1").includes("VERIF123"));
-  assert.ok(!redact('{"code_verifier":"VERIF123"}').includes("VERIF123"));
-  assert.equal(redact("X-MAL-CLIENT-ID: mycid123"), "X-MAL-CLIENT-ID: ***");
-  // A bare `code` field is intentionally kept readable — it collides with the
-  // ubiquitous diagnostic `code` (e.g. a Node error code) that logs need.
-  assert.match(redact('{"code":"E_FAIL"}'), /"code":"E_FAIL"/);
-});
-
 test("ApiError carries an optional hint that defaults to undefined", () => {
   const plain = new ApiError({ code: "server_error", message: "boom" });
   assert.equal(plain.hint, undefined);
@@ -97,10 +77,20 @@ test("parseUpstream: anything the schema rejects is the upstream's bad_response"
   assert.equal(isOutage(new Error("bug")), false);
 });
 
-// Logs slice error bodies, so a credential can arrive cut before its closing quote; it must
-// still be masked (the old pattern needed the quote and let the token prefix through).
-test("redact masks a JSON credential cut before its closing quote", () => {
-  const cut = '{"token_type":"Bearer","access_token":"eyJ0eXAiOiJKV1QiLCJhbGciOi';
-  assert.ok(!redact(cut).includes("eyJ0eXAi"));
-  assert.match(redact(cut), /"access_token":"\*\*\*$/);
+// By value: a registered credential is masked in whatever encoding surrounds it, and nothing else
+// is touched (no guessing from key names, so prose and diagnostics stay readable).
+test("redact masks a registered credential in any encoding, and only it", () => {
+  const token = "eyJ0eXAiOiJKV1QiLCJhbGciOiJSUzI1NiJ9.tok-123_secret";
+  secret(token, "short"); // too short to register: it would mask ordinary words
+  const shapes = [
+    `access_token=${token}&v=1`,
+    `refresh_token = "${token}"`,
+    JSON.stringify({ access_token: token }),
+    JSON.stringify({ m: JSON.stringify({ m: JSON.stringify({ refresh_token: token }) }) }),
+    inspect(new Error("x", { cause: { body: JSON.stringify({ refresh_token: token }) } })),
+    inspect({ "x-mal-client-id": token, other: `a'b"${token}` }),
+  ];
+  for (const s of shapes) assert.ok(!redact(s).includes(token), s);
+  assert.equal(redact("refresh_token: is missing; short"), "refresh_token: is missing; short");
+  assert.equal(redact("Authorization: Bearer abc.def-123=="), "Authorization: Bearer ***");
 });

@@ -106,13 +106,13 @@ test("load returns undefined when the file does not exist", () => {
   }
 });
 
-test("load warns and ignores a file that is not valid JSON", () => {
+test("load warns and reports a file that is not valid JSON as unusable", () => {
   const dir = tempDir();
   try {
     const path = join(dir, "tokens.json");
     writeFileSync(path, "not json{");
     const logger = capturingLogger();
-    assert.equal(new TokenStore(path, logger).load(), undefined);
+    assert.equal(new TokenStore(path, logger).load(), "unusable");
     assert.equal(logger.warnings.length, 1);
     assert.match(logger.warnings[0]!, /is not valid JSON; ignoring it/);
   } finally {
@@ -120,13 +120,13 @@ test("load warns and ignores a file that is not valid JSON", () => {
   }
 });
 
-test("load warns and ignores valid JSON of the wrong shape", () => {
+test("load warns and reports valid JSON of the wrong shape as unusable", () => {
   const dir = tempDir();
   try {
     const path = join(dir, "tokens.json");
     writeFileSync(path, JSON.stringify({ nothing: "useful" }));
     const logger = capturingLogger();
-    assert.equal(new TokenStore(path, logger).load(), undefined);
+    assert.equal(new TokenStore(path, logger).load(), "unusable");
     assert.equal(logger.warnings.length, 1);
     assert.match(logger.warnings[0]!, /is malformed; ignoring it/);
   } finally {
@@ -143,7 +143,7 @@ test("load rejects a file where any one field has the wrong type", () => {
       { accessToken: "a", refreshToken: "r", expiresAt: "1" }, // string expiry → NaN math later
     ]) {
       writeFileSync(path, JSON.stringify(bad));
-      assert.equal(new TokenStore(path, silentLogger()).load(), undefined, JSON.stringify(bad));
+      assert.equal(new TokenStore(path, silentLogger()).load(), "unusable", JSON.stringify(bad));
     }
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -164,12 +164,12 @@ test("a failed save leaves no temp copy of the tokens behind", () => {
   }
 });
 
-test("load returns undefined for a directory in place of the file", () => {
+test("load reports a directory in place of the file as unusable", () => {
   const dir = tempDir();
   try {
     const path = join(dir, "tokens.json");
     mkdirSync(path);
-    assert.equal(new TokenStore(path, capturingLogger()).load(), undefined);
+    assert.equal(new TokenStore(path, capturingLogger()).load(), "unusable");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -1,3 +1,4 @@
+import { secret } from "../lib/errors.ts";
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { createLogger } from "../lib/logger.ts";
@@ -53,6 +54,7 @@ describe("createLogger", () => {
   test("messages are redacted before reaching stderr", () => {
     const { lines } = captureStderr(() => {
       const log = createLogger("info");
+      secret("supersecret");
       log.info("calling https://api.example.test/x?access_token=supersecret&v=1");
     });
     assert.equal(lines.length, 1);

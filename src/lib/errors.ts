@@ -192,35 +192,27 @@ export function classifyStatus(status: number): ApiErrorCode {
   return "unknown";
 }
 
-// Credential-shaped tokens redact() masks, in both key=value and JSON shapes:
-// the OAuth tokens/ids plus the PKCE `code_verifier` (the login exchange's
-// secret). The bare authorization `code` is deliberately NOT listed: it's
-// single-use, short-lived, never logged by any current path, and a bare `code`
-// key collides with the ubiquitous diagnostic `code` field (Node error codes,
-// our own ApiErrorCode) that logs must keep readable.
-const CREDENTIAL_KEYS = "access_token|refresh_token|client_secret|client_id|code_verifier";
+// Credentials are masked by value, not by shape. Every credential that can reach a log or the
+// agent is one this process holds: MAL_CLIENT_ID, the env tokens, the tokens MAL issued it, the
+// PKCE verifier and code of a login (mal-mcp is a public client: no client secret, and no other
+// account's token ever passes through). Each is registered where it comes in, so redact() needs
+// no guess at how the text around it is encoded — JSON, a JSON string, util.inspect, a form body,
+// a header: a base64url/hex value reads the same in all of them. The guesses it replaced kept
+// missing shapes (a quoted `key = value`, a non-string JSON value, a header object).
+const secrets = new Set<string>();
+// A value this short would mask ordinary text (and none of MAL's credentials is).
+const MIN_SECRET_LENGTH = 8;
 
-/** Strip anything that looks like a credential before logging. */
+/** Register credentials this process holds, so redact() masks them wherever they appear. */
+export function secret(...values: (string | undefined)[]): void {
+  for (const v of values) if (v && v.length >= MIN_SECRET_LENGTH) secrets.add(v);
+}
+
+/** Mask every registered credential, plus any `Bearer` token, in text leaving the process. Text
+ *  that will be cut must be redacted first: a credential cut in half is no longer its value. */
 export function redact(input: string): string {
-  return (
-    input
-      .replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi, "Bearer ***")
-      // The Client ID travels as an X-MAL-CLIENT-ID header on official-API reads.
-      .replace(/(X-MAL-CLIENT-ID\s*:\s*)\S+/gi, "$1***")
-      // key=value: a form body.
-      .replace(new RegExp(`\\b(${CREDENTIAL_KEYS})=[^&\\s"'\\\\]+`, "gi"), "$1=***")
-      // A quoted value, at any escaping depth: "key":"v" (JSON), \"key\":\"v\" (a JSON string in
-      // a JSON-encoded log argument), \\"key\\": (util.inspect doubles backslashes), key: 'v'
-      // (util.inspect's own quoting). The quote before the value is what tells it from prose
-      // ("refresh_token: is missing" is kept). The value runs to its closing quote — a backslash
-      // run is consumed unless a quote follows it (that is the closer, or an escaped quote) — or
-      // to a line end, so a value cut mid-way never swallows the stack lines after it.
-      .replace(
-        new RegExp(
-          `\\b(${CREDENTIAL_KEYS})((?:\\\\*["'])?\\s*:\\s*\\\\*["'])(?:[^"'\\\\\\n]|\\\\+[^"'\\\\\\n])*`,
-          "gi",
-        ),
-        "$1$2***",
-      )
-  );
+  let out = input.replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi, "Bearer ***");
+  // Longest first, so a credential that contains another is masked whole.
+  for (const s of [...secrets].sort((a, b) => b.length - a.length)) out = out.replaceAll(s, "***");
+  return out;
 }

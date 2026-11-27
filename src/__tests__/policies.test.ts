@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
-import { ApiError, parseUpstream, redact } from "../lib/errors.ts";
+import { ApiError, parseUpstream, redact, secret } from "../lib/errors.ts";
 import { HttpClient } from "../lib/http.ts";
 import { callNotes, type CallNotes } from "../lib/notes.ts";
 import { lenientArray, responseList } from "../lib/upstream.ts";
@@ -170,11 +170,6 @@ test("logs: each row of the policy table", async (t) => {
   await assert.rejects(http.getJson("token", { schema: z.unknown() }));
   assert.ok(!logger.lines.some((l) => l.includes("SECRET")), "invalid JSON: never the text");
 
-  assert.ok(
-    !redact('{"refresh_token":"SECRET-CUT').includes("SECRET"),
-    "error body cut mid-credential",
-  );
-
   installFetch(
     t,
     mockFetch(() => jsonResponse({ data: "x" })),
@@ -256,46 +251,80 @@ test("logs: the size, kind and cause-chain rows", async (t) => {
   );
 });
 
-test("logs: a credential escaped inside a JSON string is masked", () => {
-  const quoted = String.raw`{"message":"{\"refresh_token\":\"R-secret\"}"}`;
-  assert.ok(!redact(quoted).includes("R-secret"));
-  // util.inspect (internal errors are logged through it) doubles the backslashes of a nested body.
-  const inspected = inspect(
-    new Error("x", {
-      cause: { body: JSON.stringify({ m: JSON.stringify({ refresh_token: "R-secret" }) }) },
-    }),
-  );
-  assert.ok(!redact(inspected).includes("R-secret"));
-  // The whole value, whatever it holds (an escaped slash, spaces), and only the value: prose after a
-  // bare `key:` is kept, and a value cut mid-way stops at its line, keeping the stack.
-  assert.ok(!redact(String.raw`{"refresh_token":"R\/sec-tail"}`).includes("sec-tail"));
-  assert.ok(!redact('{"access_token":"a b sec-tail"}').includes("sec-tail"));
-  const prose = "The refresh_token: parameter is missing";
+// Masked by value (errors.ts secret/redact): a credential this process holds is masked in any
+// encoding around it, and prose and diagnostics are never touched.
+test("logs: a held credential is masked in any encoding, nothing else is", () => {
+  const token = "R-secret-0123456789";
+  secret(token);
+  const shapes = [
+    String.raw`{"message":"{\"refresh_token\":\"${token}\"}"}`,
+    inspect(
+      new Error("x", {
+        cause: { body: JSON.stringify({ m: JSON.stringify({ refresh_token: token }) }) },
+      }),
+    ),
+    `refresh_token = "${token}"`,
+    JSON.stringify({ client_id: token }),
+  ];
+  for (const s of shapes) assert.ok(!redact(s).includes(token), s);
+  const prose = "The refresh_token: parameter is missing, status=401 path=/v2/users/@me";
   assert.equal(redact(prose), prose);
-  assert.match(redact(inspect(new Error('x {"access_token":"A-sec'))), /\n {4}at /);
-  // Masking never runs past the value: what follows a cut or backslash-ending value is kept.
-  const cut = JSON.stringify({ m: 'x {"access_token":"A-sec', status: 401, path: "/v2/users/@me" });
-  assert.match(redact(cut), /"status":401,"path":"\/v2\/users\/@me"/);
-  const backslash = JSON.stringify({
-    m: JSON.stringify({ refresh_token: "R-sec\\", after: "keep" }),
-  });
-  assert.doesNotThrow(() => JSON.parse(JSON.parse(redact(backslash)).m), "still valid JSON");
-  assert.ok(!redact(backslash).includes("R-sec"));
 });
 
-// Cut at 500 chars before anything redacts it: the token is still masked where text leaves the
-// process (the logger and the agent's detail).
-test("logs: a credential cut by the 500-char cap is still masked", async (t) => {
-  const message = "x".repeat(470) + '{"access_token":"A-secret-across-the-cut"}';
+// Redacted before the 500-char cut: half a credential is no longer its value.
+test("logs: a credential cut by the 500-char cap is masked", async (t) => {
+  const token = "A-secret-across-the-cut-0123456789";
+  secret(token);
+  const message = "x".repeat(480) + `{"access_token":"${token}"}`;
   installFetch(
     t,
     mockFetch(() => jsonResponse({ message }, { status: 400 })),
   );
   const http = new HttpClient({ baseUrl: "http://x.test", logger: silentLogger(), retries: 0 });
   const err = await http.getJson("p", { schema: z.unknown() }).catch((e: unknown) => e as ApiError);
-  assert.ok(!redact((err as ApiError).message).includes("A-secret"), "the logged message");
+  assert.ok(!(err as ApiError).message.includes("A-secret"), "the logged message");
   assert.ok(!toProblem(err, silentLogger()).detail.includes("A-secret"), "the agent's detail");
 });
+
+// Each credential is registered where it comes in: the env, the token store, MAL's token reply.
+test("logs: the credentials the server holds are registered where they come in", async (t) => {
+  const storePath = join(tmpdir(), `mal-mcp-policy-${randomUUID()}.json`);
+  t.after(() => rmSync(storePath, { force: true }));
+  const store = new TokenStore(storePath, silentLogger());
+  store.save({
+    accessToken: "stored-access-123",
+    refreshToken: "stored-refresh-123",
+    expiresAt: 0,
+  });
+  installFetch(
+    t,
+    mockFetch((url) =>
+      url.includes("/oauth2/token")
+        ? jsonResponse({
+            access_token: "issued-access-123",
+            refresh_token: "issued-refresh-123",
+            expires_in: 3600,
+          })
+        : jsonResponse({ id: 1, name: "me" }),
+    ),
+  );
+  const client = new MalClient(
+    loadConfig({ MAL_CLIENT_ID: "client-id-0123456789", MAL_REFRESH_TOKEN: "env-refresh-123" }),
+    silentLogger(),
+    store,
+  );
+  await client.getMyUserInfo();
+  for (const v of [
+    "client-id-0123456789",
+    "env-refresh-123",
+    "stored-refresh-123",
+    "issued-access-123",
+    "issued-refresh-123",
+  ]) {
+    assert.equal(redact(`x ${v} y`), "x *** y", v);
+  }
+});
+
 // Hints come from facts: which credential the request carried plus MAL's reply (recorded). A
 // rejected MAL_CLIENT_ID reads the same from any endpoint, and replaces the "log in" advice.
 test("hints: each row of the policy table", async (t) => {
@@ -361,17 +390,22 @@ test("hints: each row of the policy table", async (t) => {
 // The env tokens only start a store that doesn't exist yet: a rotating refresh token is spent
 // after first use, and an emptied store is "logged out", not absent — so a restart neither replays
 // the dead env token nor claims the tools work. The log says how to start from env again.
-// Its tokens are lost either way: an unreadable store doesn't also lock the env tokens out.
-test("token state: a store file that can't be parsed counts as absent", (t) => {
+// One rule for a file that exists: it wins. One this build can't read or parse may be another
+// build's live tokens (a downgrade), so the env doesn't shadow it and nothing but a login
+// overwrites it; the log says how to use the env tokens.
+test("token state: a store file that can't be parsed still wins over the env", (t) => {
   const storePath = join(tmpdir(), `mal-mcp-policy-${randomUUID()}.json`);
   t.after(() => rmSync(storePath, { force: true }));
   writeFileSync(storePath, "{not json");
+  const logger = recordingLogger();
   const client = new MalClient(
     loadConfig({ MAL_CLIENT_ID: "cid", MAL_REFRESH_TOKEN: "R-env" }),
-    silentLogger(),
-    new TokenStore(storePath, silentLogger()),
+    logger,
+    new TokenStore(storePath, logger),
   );
-  assert.equal(client.isConfigured(), true);
+  assert.equal(client.isConfigured(), false);
+  assert.equal(readFileSync(storePath, "utf8"), "{not json", "left as it was");
+  assert.ok(logger.lines.some((l) => /delete that file/.test(l)));
 });
 
 test("token state: a restart after a dead verdict keeps the store, not the env token", async (t) => {

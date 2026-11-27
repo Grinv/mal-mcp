@@ -173,8 +173,8 @@ export class HttpClient {
         return JSON.parse(text) as unknown;
       } catch (err) {
         // Logged here for the same reason as a schema mismatch (requestJson).
-        // Size and kind only, never the text: a body that isn't JSON (a CDN or login page) can hold
-        // anything, in no shape redact() knows, and its size and kind are all a reader needs.
+        // Size and kind only, never the text: a body that isn't JSON (a CDN or login page) says
+        // nothing a reader needs beyond its size and kind.
         const kind = text.trimStart().startsWith("<") ? ", HTML" : "";
         this.#opts.logger.warn(
           `Upstream returned invalid JSON for ${url} (${text.length} chars${kind})`,
@@ -218,11 +218,10 @@ async function toHttpError(res: Response, credential?: Credential): Promise<ApiE
   }
   // Prefer the structured `message`; fall back to the raw body for non-JSON (logs only).
   const body = parseErrorBody(raw);
-  // Redacted here, where upstream text comes in, so an ApiError never holds a credential however
-  // it is printed later. Capped at 500 chars first (a `message` can be a stack dump): redact()
-  // masks a value cut by the cap as well.
-  const reason = body?.message ? redact(body.message.slice(0, 500)) || undefined : undefined;
-  const logged = reason ?? redact(raw.slice(0, 500));
+  // Capped at 500 chars (a `message` can be a stack dump) — redacted first: a credential cut in
+  // half is no longer its value, and nothing downstream could mask it (errors.ts redact).
+  const reason = body?.message ? redact(body.message).slice(0, 500) || undefined : undefined;
+  const logged = reason ?? redact(raw).slice(0, 500);
   const retryAfter = parseRetryAfter(res.headers.get("retry-after"));
   return new ApiError({
     code,

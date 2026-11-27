@@ -346,28 +346,29 @@ mal.test.ts's "keeps the new login")
 
 **Token state** (malAuth.ts `#state`: the one source of truth for the tokens)
 
-| Case                                                                           | Outcome                                                                                                                                  |
-| ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| start, no token store file                                                     | `#state` seeded from `MAL_ACCESS_TOKEN`/`MAL_REFRESH_TOKEN` (env only starts a store: a rotating refresh token is spent after first use) |
-| start, a store file that can't be read or parsed                               | counts as absent (TokenStore warns): its tokens are lost either way, so the env tokens, if any, start a new one                          |
-| start, a store file — with tokens, or emptied by a dead verdict ("logged out") | the store wins; an emptied one with env tokens set logs how to use them (delete the file, or run `login_mal`)                            |
-| refreshing                                                                     | with the state's refresh token only — never the env copy                                                                                 |
-| a login whose response carried no refresh token                                | can't refresh; once its access token expires, log in again (the env token is not reused)                                                 |
-| a dead-token verdict                                                           | the state's tokens cleared and persisted; nothing re-supplies them                                                                       |
-| restart after a dead verdict                                                   | the emptied store holds: the dead token is not sent again, `isConfigured()` is false                                                     |
-| the state replaced while a refresh was in flight                               | the newer state wins; its access token answers, no second refresh                                                                        |
-| another process saved a newer pair to the shared store                         | adopted before refreshing, and after a dead-token verdict                                                                                |
+| Case                                                                                   | Outcome                                                                                                                                                |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| start, no token store file                                                             | `#state` seeded from `MAL_ACCESS_TOKEN`/`MAL_REFRESH_TOKEN` (env only starts a store: a rotating refresh token is spent after first use)               |
+| start, a store file that can't be read or parsed (another build's, a permission error) | it still wins (`load()` → `"unusable"`, warned): the env doesn't shadow it, and only a new login overwrites it — it may be another build's live tokens |
+| start, a store file — with tokens, or emptied by a dead verdict ("logged out")         | the store wins; an emptied one with env tokens set logs how to use them (delete the file, or run `login_mal`)                                          |
+| refreshing                                                                             | with the state's refresh token only — never the env copy                                                                                               |
+| a login whose response carried no refresh token                                        | can't refresh; once its access token expires, log in again (the env token is not reused)                                                               |
+| a dead-token verdict                                                                   | the state's tokens cleared and persisted; nothing re-supplies them                                                                                     |
+| restart after a dead verdict                                                           | the emptied store holds: the dead token is not sent again, `isConfigured()` is false                                                                   |
+| the state replaced while a refresh was in flight                                       | the newer state wins; its access token answers, no second refresh                                                                                      |
+| another process saved a newer pair to the shared store                                 | adopted before refreshing, and after a dead-token verdict                                                                                              |
 
 **Logs** (stderr; the logger redacts)
 
-| Case                           | Outcome                                                                                                                            |
-| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
-| invalid JSON                   | path, size and "HTML" or not — never the text                                                                                      |
-| an error body                  | at most 500 chars, through `redact()`, which masks a credential even cut before its closing quote, or escaped inside a JSON string |
-| `bad_response`                 | logged where it happens (HttpClient), once — so also when covered                                                                  |
-| `unknown` status               | logged by `toProblem()`                                                                                                            |
-| anything else thrown (our bug) | `internal`, logged with stack and cause chain                                                                                      |
-| malformed elements dropped     | count and path, shown or not                                                                                                       |
+| Case                                                                                          | Outcome                                                                                                                                           |
+| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| invalid JSON                                                                                  | path, size and "HTML" or not — never the text                                                                                                     |
+| an error body                                                                                 | at most 500 chars, redacted before the cut (half a credential is no longer its value)                                                             |
+| a credential this process holds (Client ID, env/stored/issued tokens, PKCE verifier and code) | masked by value wherever it appears, in any encoding (`secret()` registers it where it comes in); text is never masked by guessing from key names |
+| `bad_response`                                                                                | logged where it happens (HttpClient), once — so also when covered                                                                                 |
+| `unknown` status                                                                              | logged by `toProblem()`                                                                                                                           |
+| anything else thrown (our bug)                                                                | `internal`, logged with stack and cause chain                                                                                                     |
+| malformed elements dropped                                                                    | count and path, shown or not                                                                                                                      |
 
 ## Reading a reported stack
 

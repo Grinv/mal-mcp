@@ -576,38 +576,6 @@ test("concurrent 401s trigger a single (deduped) token refresh", async (t) => {
   assert.equal(refreshCalls, 1);
 });
 
-// RFC 6749 §5.2: only `invalid_grant` says the refresh token is dead. `invalid_client` (a wrong
-// or rotated MAL_CLIENT_ID) is about the app: fix the env var and the stored token still works.
-test("invalid_client during refresh keeps the stored refresh token", async (t) => {
-  const storePath = tempStorePath("refresh-invalid-client");
-  rmSync(storePath, { force: true });
-  const config = loadConfig({
-    MAL_ACCESS_TOKEN: "old",
-    MAL_CLIENT_ID: "wrong",
-    MAL_REFRESH_TOKEN: "still-good",
-  });
-  const store = new TokenStore(storePath, silentLogger());
-  store.save({ accessToken: "old", refreshToken: "still-good", expiresAt: 0 });
-  installFetch(
-    t,
-    mockFetch((url) =>
-      url.includes("/oauth2/token")
-        ? jsonResponse(
-            { error: "invalid_client", message: "Client authentication failed" },
-            { status: 401 },
-          )
-        : jsonResponse({ error: "unauthorized" }, { status: 401 }),
-    ),
-  );
-  try {
-    await assert.rejects(() => new MalClient(config, silentLogger(), store).getMyUserInfo());
-    const persisted = JSON.parse(readFileSync(storePath, "utf8")) as TokenState;
-    assert.equal(persisted.refreshToken, "still-good");
-  } finally {
-    rmSync(storePath, { force: true });
-  }
-});
-
 // MAL always sends `data` on a list page (an empty list is `[]`): a 200 without it is an error
 // envelope or a proxy page, not a user with an empty list.
 test("a personal list page without data is bad_response, not an empty list", async (t) => {
@@ -847,6 +815,47 @@ test("an emptied token store (logged out) is kept over an env access token", (t)
     store,
   );
   assert.equal(client.isConfigured(), false);
+});
+
+test("a rejected refresh token reports as unauthorized and points at login_mal", async (t) => {
+  // MAL answers an expired or revoked refresh token with 400, which used to reach the agent as
+  // "The request was rejected as invalid" with no hint that re-authorizing is the fix.
+  const storePath = tempStorePath("refresh-rejected");
+  rmSync(storePath, { force: true });
+
+  const config = loadConfig({
+    MAL_ACCESS_TOKEN: "old",
+    MAL_CLIENT_ID: "id",
+    MAL_REFRESH_TOKEN: "dead",
+  });
+  const store = new TokenStore(storePath, silentLogger());
+
+  const mock = mockFetch((url) => {
+    if (url.includes("/oauth2/token")) {
+      return jsonResponse({ error: "invalid_grant" }, { status: 400 });
+    }
+    return jsonResponse({ error: "unauthorized" }, { status: 401 });
+  });
+  installFetch(t, mock);
+  try {
+    const client = new MalClient(config, silentLogger(), store);
+    await assert.rejects(
+      () => client.getMyUserInfo(),
+      (err: unknown) => {
+        assert.ok(err instanceof ApiError);
+        assert.equal(err.code, "unauthorized");
+        assert.match(err.message, /expired or been revoked/);
+        assert.match(err.message, /login_mal/);
+        return true;
+      },
+    );
+    // The dead token is dropped rather than replayed against MAL on every later call.
+    const persisted = JSON.parse(readFileSync(storePath, "utf8")) as TokenState;
+    assert.equal(persisted.refreshToken, "");
+    assert.equal(persisted.accessToken, "");
+  } finally {
+    rmSync(storePath, { force: true });
+  }
 });
 
 test("a rejected env refresh token isn't replayed against MAL on every call", async (t) => {

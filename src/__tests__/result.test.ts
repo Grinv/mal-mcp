@@ -2,7 +2,7 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ApiError, ToolError, type ApiErrorCode } from "../lib/errors.ts";
+import { ApiError, ToolError, type ApiErrorCode, secret } from "../lib/errors.ts";
 import {
   jsonResult,
   PROBLEM_CODES,
@@ -54,13 +54,14 @@ describe("toProblem: ApiError", () => {
   });
 
   test("quotes the upstream's reason (redacted), keeps the status and retryability", () => {
+    secret("SECRET-TOKEN");
     const p = toProblem(
       new ApiError({
         code: "server_error",
         status: 503,
         retryable: true,
         message: "HTTP 503",
-        upstreamReason: "maintenance, access_token=SECRET",
+        upstreamReason: "maintenance, access_token=SECRET-TOKEN",
       }),
       silentLogger(),
     );

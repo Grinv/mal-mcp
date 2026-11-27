@@ -214,8 +214,7 @@ export function toProblem(err: unknown, logger: Logger): Problem {
         `${title}${status}.`,
         hint && HINTS[hint].replacesAdvice ? undefined : advice,
         err.retryable ? RETRY : undefined,
-        // Redacted where it came in (lib/http.ts) and again here, where it leaves the process for the
-        // agent, as the logger does for logs: an ApiError built anywhere else is covered too.
+        // Masked where text leaves the process: here for the agent, the logger for logs.
         err.upstreamReason ? `The upstream said: "${redact(err.upstreamReason)}"` : undefined,
         hint ? HINTS[hint].text : undefined,
       ]

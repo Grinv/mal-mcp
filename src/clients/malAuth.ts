@@ -6,7 +6,7 @@
 import { z } from "zod";
 import { HttpClient } from "../lib/http.ts";
 import { formBody } from "./httpClients.ts";
-import { ApiError } from "../lib/errors.ts";
+import { ApiError, secret } from "../lib/errors.ts";
 import { callSignal, cancelledError, raceAbort } from "../lib/cancel.ts";
 import { TokenStore, type TokenState } from "../lib/tokenStore.ts";
 import {
@@ -62,8 +62,8 @@ export class MalAuthManager {
   readonly #auth: Config["auth"];
   readonly #logger: Logger;
   readonly #store: TokenStore | undefined;
-  // The one source of truth for the tokens: env credentials only seed it (when there is no store
-  // file yet; an emptied one is "logged out" and wins), and nothing is mixed in from outside later. #state is only ever replaced,
+  // The one source of truth for the tokens: env credentials only seed it when there is no store
+  // file yet (an emptied or unusable one wins), and nothing is mixed in from outside later. #state is only ever replaced,
   // never mutated, so "replaced while a request was in flight" is an identity check.
   #state: TokenState;
   // The refresh token the store held when we last read or wrote it. Several server processes (one
@@ -98,27 +98,33 @@ export class MalAuthManager {
     this.#oauthBaseUrl = config.malOauthBaseUrl;
     this.#oauthPort = config.oauthPort;
 
+    secret(this.#auth.clientId, this.#auth.accessToken, this.#auth.refreshToken);
     // The env tokens only start a store that doesn't exist yet. A refresh token is rotating: MAL
     // replaces it on first use, so the env copy is spent from then on, and the store owns the
-    // tokens — also once it is empty, which is "logged out" (a rejected refresh), not "absent":
-    // reading the env again then would replay a token MAL already spent or rejected.
-    const stored = store?.load();
+    // tokens — also once it is empty ("logged out" after a rejected refresh) or unusable (a file
+    // this build can't read): reading the env again then would replay a token MAL already spent
+    // or rejected, and the next save would overwrite a file another build can still read.
+    const loaded = store?.load();
+    const stored = loaded === "unusable" ? undefined : loaded;
     this.#storeRefreshToken = stored?.refreshToken;
-    if (stored && !stored.accessToken && !stored.refreshToken) {
-      if (this.#auth.refreshToken || this.#auth.accessToken) {
-        logger.warn(
-          `MAL_REFRESH_TOKEN/MAL_ACCESS_TOKEN are not used: ${store!.path} holds no token (MAL ` +
-            "rejected the last refresh). Run login_mal, or delete that file to start from the env " +
-            "tokens again.",
-        );
+    if (loaded === undefined) {
+      this.#state = {
+        accessToken: this.#auth.accessToken ?? "",
+        refreshToken: this.#auth.refreshToken ?? "",
+        // Unknown expiry for an env-provided token: trust it until a 401.
+        expiresAt: this.#auth.accessToken ? Number.POSITIVE_INFINITY : 0,
+      };
+    } else {
+      this.#state = stored ?? { accessToken: "", refreshToken: "", expiresAt: 0 };
+      if (!this.#state.accessToken && !this.#state.refreshToken) {
+        if (this.#auth.refreshToken || this.#auth.accessToken) {
+          logger.warn(
+            `MAL_REFRESH_TOKEN/MAL_ACCESS_TOKEN are not used: ${store!.path} holds no usable ` +
+              "token. Run login_mal, or delete that file to start from the env tokens again.",
+          );
+        }
       }
     }
-    this.#state = stored ?? {
-      accessToken: this.#auth.accessToken ?? "",
-      refreshToken: this.#auth.refreshToken ?? "",
-      // Unknown expiry for an env-provided token: trust it until a 401.
-      expiresAt: this.#auth.accessToken ? Number.POSITIVE_INFINITY : 0,
-    };
   }
 
   /** Whether the personal-list tools are usable right now — a valid access
@@ -157,7 +163,8 @@ export class MalAuthManager {
    *  wrote it. Returns whether anything changed. */
   #adoptStoreUpdate(): boolean {
     const stored = this.#store?.load();
-    if (!stored?.refreshToken || stored.refreshToken === this.#storeRefreshToken) return false;
+    if (typeof stored !== "object" || !stored.refreshToken) return false;
+    if (stored.refreshToken === this.#storeRefreshToken) return false;
     this.#state = stored;
     this.#storeRefreshToken = stored.refreshToken;
     return true;
@@ -250,6 +257,7 @@ export class MalAuthManager {
     let res: z.output<typeof TokenResponseSchema>;
     try {
       res = await this.#tokenRequest(body);
+      secret(res.access_token, res.refresh_token);
     } catch (err) {
       // MAL's verdict that the refresh token is dead reaches the agent as "The request was
       // rejected as invalid" — no hint that re-authorizing is the fix — so restate it as
@@ -333,6 +341,7 @@ export class MalAuthManager {
     this.#exchange = undefined;
 
     const verifier = generateVerifier();
+    secret(verifier);
     const state = generateState();
     const redirectUri = this.redirectUri;
     const pending = { verifier, redirectUri, state };
@@ -448,6 +457,7 @@ export class MalAuthManager {
       redirect_uri: pending.redirectUri,
     });
     const res = await this.#tokenRequest(body);
+    secret(res.access_token, res.refresh_token);
     this.#state = {
       accessToken: res.access_token,
       refreshToken: res.refresh_token ?? "",

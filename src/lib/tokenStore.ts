@@ -6,6 +6,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync, renameSync } from "node
 import { homedir, platform } from "node:os";
 import { dirname, join } from "node:path";
 import type { Logger } from "./logger.ts";
+import { secret } from "./errors.ts";
 
 export interface TokenState {
   accessToken: string;
@@ -27,13 +28,20 @@ export class TokenStore {
     return this.#path;
   }
 
-  /** Returns persisted state, or undefined if absent/unreadable/corrupt. */
-  load(): TokenState | undefined {
+  /** The persisted state; `undefined` when there is no file; `"unusable"` (warned) when there
+   *  is one this build can't read or understand — a file is never treated as absent, so it is
+   *  neither shadowed by the env tokens nor overwritten except by a new login (malAuth.ts). */
+  load(): TokenState | "unusable" | undefined {
     let raw: string;
     try {
       raw = readFileSync(this.#path, "utf8");
-    } catch {
-      return undefined; // not created yet
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined; // not created yet
+      this.#logger.warn(
+        `token store at ${this.#path} can't be read (${(err as NodeJS.ErrnoException).code}); ` +
+          "ignoring it",
+      );
+      return "unusable";
     }
     try {
       const parsed = JSON.parse(raw) as Partial<TokenState>;
@@ -44,13 +52,14 @@ export class TokenStore {
       ) {
         // Only the fields this version knows: a key an older build wrote isn't carried forward.
         const { accessToken, refreshToken, expiresAt } = parsed;
+        secret(accessToken, refreshToken);
         return { accessToken, refreshToken, expiresAt };
       }
       this.#logger.warn(`token store at ${this.#path} is malformed; ignoring it`);
-      return undefined;
+      return "unusable";
     } catch {
       this.#logger.warn(`token store at ${this.#path} is not valid JSON; ignoring it`);
-      return undefined;
+      return "unusable";
     }
   }
 

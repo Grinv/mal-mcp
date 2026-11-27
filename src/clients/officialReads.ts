@@ -10,7 +10,7 @@
 // personal-list reads/writes, this one needs no user token at all, just an app registration.
 import { z } from "zod";
 import { HttpClient } from "../lib/http.ts";
-import { ApiError } from "../lib/errors.ts";
+import { ApiError, secret } from "../lib/errors.ts";
 import { responseList, opt } from "../lib/upstream.ts";
 import { malApiHttpClient, withThrottle } from "./httpClients.ts";
 import {
@@ -183,6 +183,7 @@ export class OfficialReadsClient {
 
   constructor(config: Config, logger: Logger) {
     this.#clientId = config.auth.clientId;
+    secret(this.#clientId);
     // Every request needs the Client ID header — set it once here instead of repeating it
     // at each of this class's four `#http.getJson()` call sites.
     this.#http = malApiHttpClient(config, logger, {
