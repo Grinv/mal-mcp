@@ -185,32 +185,11 @@ npm run check:spec     # Tenrai shapers vs notes/tenrai-openapi-spec.json (run a
   is: an input schema rejecting a body is the upstream's `bad_response` (an
   outage: the fallback or a cached copy may cover it); a result failing its
   outputSchema in `registerTools()`'s runtime check is ours, `internal`.
-  Three rules the code review rounds kept finding broken:
-  - `opt()` only for a field the upstream really omits. A field it always
-    sends — a list's `data`, a field requested via MAL's `fields=` — is
-    required: its absence is an unreadable response (`bad_response`), never
-    "empty" (`?? []` there turns an error envelope into "the user has no
-    list").
-  - Act on an upstream's verdict by its explicit code, not a proxy — and the
-    code the upstream really sends, checked live, not the one a spec names.
-    "The refresh token is dead" is OAuth's `error` code
-    (`ApiError.upstreamError`): RFC 6749 says `invalid_grant`, but MAL sends
-    `401 invalid_request` for it (captured 2026-11-22) — and `400
-invalid_request` for any malformed request, so for that one code the
-    status is part of the verdict (malAuth.ts's `isDeadRefreshToken`). Not
-    "any 400/401" (`invalid_client` is a wrong `MAL_CLIENT_ID`), and not "not
-    retryable" (`bad_response` isn't either). Before discarding state on such a verdict,
-    check it is still the state the verdict was about: a login that finished
-    meanwhile replaced it. Test such handling on what MAL really sends:
-    `src/__tests__/fixtures/mal-live.json` holds responses captured live with
-    dummy credentials (re-capture it when MAL changes; `RUN_LIVE=1` runs the
-    live refresh-rejection check in `contract-mal.test.ts`), not on mocks
-    shaped after a spec.
-  - Anything noted while parsing is scoped to what it describes: a dropped
-    list element's nested drops don't count (`lenientArray` parses each
-    element in its own notes record).
-    Leave a field `undefined` to omit it (`jsonResult()` sends the wire form) —
-    `nonEmpty()` for a list that should vanish when empty.
+  The rules for unreadable responses, notices, cancellation, the refresh
+  token and logs — each with its decided edge cases — are in "Policies and
+  their edge cases" below.
+  Leave a field `undefined` to omit it (`jsonResult()` sends the wire form) —
+  `nonEmpty()` for a list that should vanish when empty.
 - Schemas in `format.schemas.ts` are `z.strictObject()` (they describe shaped/
   summarized output — an unexpected field means the shaper and schema have
   drifted) and pure shape: no `.catch()`/`.transform()`, since degrading
@@ -288,6 +267,79 @@ invalid_request` for any malformed request, so for that one code the
   scripts (use the Node helper scripts).
 - **Commits:** author/committer `Grinv <4070730+Grinv@users.noreply.github.com>`;
   do **not** add a `Co-Authored-By` trailer.
+
+## Policies and their edge cases
+
+Each policy below states its rule and decides its edge cases, so a change or a
+review checks code against a written decision instead of re-deciding it (two
+review rounds once asked for opposite `floor` behaviour). Every row has a test
+in `src/__tests__/policies.test.ts` or a test named in the row; a new edge
+case is a new row and a new test, decided here first. Decide by what the
+upstream really sends (`src/__tests__/fixtures/mal-live.json`, captured live
+with dummy credentials; `npm run check:spec` for Tenrai), never by a spec or
+RFC alone: MAL's dead-refresh-token code is not the RFC's.
+
+**Unreadable response — `bad_response`** (an outage: retried? no; fallback and
+stale copy: yes)
+
+| Case                                                                    | Outcome                                                             |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| body is not JSON                                                        | `bad_response`                                                      |
+| a field the upstream always sends is absent (`data`, a `fields=` field) | `bad_response` — never "empty" (`opt()` only for real omissions)    |
+| a list with elements, none usable (one element included)                | `bad_response` (`lenientArray`'s `floor`, on a response's own list) |
+| an empty list `[]`                                                      | a valid empty answer                                                |
+| some elements malformed                                                 | kept ones answered; drops per "Notices"                             |
+| a nested list with every element malformed                              | its entry kept without it, drops noted (no `floor` there)           |
+| a value the input schema rejects (Tenrai changed a type, `-1` count)    | `bad_response` — never `internal` (check:spec's edge pass)          |
+| our shaper/schema out of step                                           | a compile error; at runtime `internal`                              |
+
+**Notices — what the agent is told** (`notice` + `_meta`; lib/notes.ts; the
+fallback, stale and replay rows are tested in readFallback and cache tests)
+
+| Case                                                                                              | Outcome                                      |
+| ------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| a malformed element the shaper would show is dropped                                              | noted                                        |
+| dropped past a fixed cap the shaper cuts (25 recommendations, 50 voice roles, the review `limit`) | not noted; logged                            |
+| dropped past the 200-credit cap of a person (cap depends on `full_credits`)                       | noted — recorded `shortcut:`                 |
+| entries nested in an element that is itself dropped                                               | not counted (each element has its own notes) |
+| answered by the official-API fallback                                                             | noted, and not cached                        |
+| a cached copy stands in for an outage (≤ 1 day past expiry)                                       | noted with its age                           |
+| a cached result that was degraded when fetched                                                    | its notes replayed on every hit              |
+
+**Cancellation** (lib/cancel.ts; cancel tests in http, cache, rateLimit,
+singleflight and mal test files)
+
+| Case                                                          | Outcome                                                                      |
+| ------------------------------------------------------------- | ---------------------------------------------------------------------------- |
+| a GET in flight, in the rate-limit queue, or in retry backoff | stopped; a queued turn is given up unused                                    |
+| a non-GET (token exchange/refresh, list update)               | never abandoned on a cancel; a timeout still ends it (token requests ≥ 60 s) |
+| a cached read others wait on too                              | aborted only when its last waiter cancels                                    |
+| a token refresh others may wait on                            | never aborted; a cancelled waiter stops waiting                              |
+| a caller already cancelled before a refresh                   | starts no refresh                                                            |
+| `cancelled` itself                                            | never retried, never covered by the fallback or a cached copy                |
+
+**Refresh token verdict** (malAuth.ts `isDeadRefreshToken`; the last row is
+mal.test.ts's "keeps the new login")
+
+| MAL answers                                        | Outcome                                                          |
+| -------------------------------------------------- | ---------------------------------------------------------------- |
+| `invalid_grant` (RFC 6749)                         | dead: cleared once, `refresh_token_rejected` hint                |
+| `401 invalid_request` (MAL's real reply)           | dead, as above                                                   |
+| `400 invalid_request` (any malformed request)      | not dead: kept                                                   |
+| `401 invalid_client` (a wrong `MAL_CLIENT_ID`)     | not dead: kept                                                   |
+| 5xx, timeout, network, `bad_response`              | not dead: kept                                                   |
+| a login or refresh finished while it was in flight | the newer token wins, whether this one succeeded or was rejected |
+
+**Logs** (stderr; the logger redacts)
+
+| Case                           | Outcome                                                                                           |
+| ------------------------------ | ------------------------------------------------------------------------------------------------- |
+| invalid JSON                   | path, size and "HTML" or not — never the text                                                     |
+| an error body                  | at most 500 chars, through `redact()`, which masks a credential even cut before its closing quote |
+| `bad_response`                 | logged where it happens (HttpClient), once — so also when covered                                 |
+| `unknown` status               | logged by `toProblem()`                                                                           |
+| anything else thrown (our bug) | `internal`, logged with stack and cause chain                                                     |
+| malformed elements dropped     | count and path, shown or not                                                                      |
 
 ## Reading a reported stack
 

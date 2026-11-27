@@ -1,0 +1,187 @@
+// One row per edge case in AGENTS.md's "Policies and their edge cases" tables (cancellation's rows
+// are tested where cancellation lives: http, cache, rateLimit, singleflight and mal tests). A new
+// edge case is decided in that table first, then gets its row here.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { randomUUID } from "node:crypto";
+import { z } from "zod";
+import { ApiError, parseUpstream, redact } from "../lib/errors.ts";
+import { HttpClient } from "../lib/http.ts";
+import { callNotes, type CallNotes } from "../lib/notes.ts";
+import { lenientArray } from "../lib/upstream.ts";
+import { toProblem } from "../lib/result.ts";
+import { MalClient } from "../clients/mal.ts";
+import { TokenStore, type TokenState } from "../lib/tokenStore.ts";
+import { loadConfig } from "../config.ts";
+import { installFetch, jsonResponse, mockFetch, recordingLogger, silentLogger } from "./helpers.ts";
+
+const entry = z.looseObject({
+  mal_id: z.int().positive(),
+  genres: lenientArray(z.looseObject({ name: z.string() })).optional(),
+});
+const list = z.looseObject({ data: lenientArray(entry, { floor: true }) });
+const isBadResponse = (err: unknown) => err instanceof ApiError && err.code === "bad_response";
+function parsed(body: unknown): { out?: unknown; err?: unknown; notes: CallNotes } {
+  const notes: CallNotes = {};
+  try {
+    return { out: callNotes.run(notes, () => parseUpstream(list, body, "anime")), notes };
+  } catch (err) {
+    return { err, notes };
+  }
+}
+
+test("unreadable response: each row of the policy table", async (t) => {
+  const http = new HttpClient({ baseUrl: "https://example.test", logger: silentLogger() });
+  installFetch(
+    t,
+    mockFetch(() => new Response("<html>maintenance</html>", { status: 200 })),
+  );
+  await assert.rejects(http.getJson("anime", { schema: list }), isBadResponse, "body is not JSON");
+
+  assert.ok(
+    isBadResponse(parsed({ pagination: {} }).err),
+    "a field always sent (`data`) is absent",
+  );
+  assert.ok(isBadResponse(parsed({ data: [{ mal_id: "1" }, { mal_id: "2" }] }).err), "none usable");
+  assert.ok(isBadResponse(parsed({ data: [{ mal_id: "1" }] }).err), "none usable, one element");
+  assert.deepEqual(parsed({ data: [] }).out, { data: [] }, "an empty list is a valid answer");
+  const some = parsed({ data: [{ mal_id: 1 }, { mal_id: "2" }] });
+  assert.equal((some.out as { data: unknown[] }).data.length, 1, "some malformed: kept answered");
+  const nested = parsed({ data: [{ mal_id: 1, genres: [{ name: 5 }, { name: 6 }] }] });
+  assert.deepEqual((nested.out as { data: unknown[] }).data, [{ mal_id: 1, genres: [] }]);
+  assert.deepEqual(
+    nested.notes,
+    { dropped: 2 },
+    "a nested list with all malformed: entry kept, noted",
+  );
+  assert.ok(
+    isBadResponse(parsed({ data: [{ mal_id: -1 }] }).err),
+    "a rejected value: bad_response",
+  );
+});
+
+test("notices: each row of the policy table", () => {
+  const notesOf = (schema: z.ZodType, data: unknown) => {
+    const notes: CallNotes = {};
+    callNotes.run(notes, () => schema.parse(data));
+    return notes;
+  };
+  const items = [{ mal_id: 1 }, { mal_id: 2 }, { mal_id: "bad" }];
+  assert.deepEqual(notesOf(lenientArray(entry), items), { dropped: 1 }, "a shown element dropped");
+  assert.equal(
+    notesOf(lenientArray(entry, { shown: 2 }), items).dropped,
+    undefined,
+    "past a fixed cap",
+  );
+  const droppedParent = [{ mal_id: 1 }, { genres: [{ name: 5 }, { name: 6 }] }];
+  assert.deepEqual(
+    notesOf(lenientArray(entry), droppedParent),
+    { dropped: 1 },
+    "nested in a dropped one",
+  );
+});
+
+// MAL's refresh verdicts: recorded replies where MAL was observed, synthetic ones where the
+// behaviour is ours (outages) or the RFC's (invalid_grant).
+const recorded = (
+  JSON.parse(readFileSync(join(import.meta.dirname, "fixtures", "mal-live.json"), "utf8")) as {
+    responses: Record<string, { status: number; body: unknown }>;
+  }
+).responses;
+const real = (name: string) => () =>
+  jsonResponse(recorded[name]!.body, { status: recorded[name]!.status });
+const VERDICTS: [label: string, reply: () => Response, dead: boolean][] = [
+  [
+    "invalid_grant (RFC 6749)",
+    () => jsonResponse({ error: "invalid_grant" }, { status: 400 }),
+    true,
+  ],
+  ["401 invalid_request (MAL's real reply)", real("token-refresh-garbage"), true],
+  ["400 invalid_request (a malformed request, real)", real("token-refresh-malformed"), false],
+  ["401 invalid_client (a wrong MAL_CLIENT_ID, real)", real("token-refresh-wrong-client"), false],
+  ["5xx", () => jsonResponse({ error: "boom" }, { status: 503 }), false],
+  ["bad_response (a 200 that isn't a token)", () => new Response("<html>", { status: 200 }), false],
+];
+for (const [label, reply, dead] of VERDICTS) {
+  test(`refresh token verdict: ${label} -> ${dead ? "dead" : "kept"}`, async (t) => {
+    const storePath = join(tmpdir(), `mal-mcp-policy-${randomUUID()}.json`);
+    t.after(() => rmSync(storePath, { force: true }));
+    const store = new TokenStore(storePath, silentLogger());
+    store.save({ accessToken: "old", refreshToken: "R", expiresAt: 0 });
+    installFetch(
+      t,
+      mockFetch((url) =>
+        url.includes("/oauth2/token")
+          ? reply()
+          : jsonResponse({ error: "invalid_token" }, { status: 401 }),
+      ),
+    );
+    const client = new MalClient(
+      loadConfig({ MAL_CLIENT_ID: "cid", MAL_REFRESH_TOKEN: "R", HTTP_RETRIES: "0" }),
+      silentLogger(),
+      store,
+    );
+    const err = await client.getMyUserInfo().then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    const stored = (JSON.parse(readFileSync(storePath, "utf8")) as TokenState).refreshToken;
+    assert.equal(stored, dead ? "" : "R");
+    assert.equal(err instanceof ApiError && err.hint === "refresh_token_rejected", dead);
+  });
+}
+
+test("logs: each row of the policy table", async (t) => {
+  const logger = recordingLogger();
+  const http = new HttpClient({ baseUrl: "https://example.test", logger, retries: 0 });
+  installFetch(
+    t,
+    mockFetch(() => new Response('{"access_token":"SECRET', { status: 200 })),
+  );
+  await assert.rejects(http.getJson("token", { schema: z.unknown() }));
+  assert.ok(!logger.lines.some((l) => l.includes("SECRET")), "invalid JSON: never the text");
+
+  assert.ok(
+    !redact('{"refresh_token":"SECRET-CUT').includes("SECRET"),
+    "error body cut mid-credential",
+  );
+
+  installFetch(
+    t,
+    mockFetch(() => jsonResponse({ data: "x" })),
+  );
+  await assert.rejects(http.getJson("anime/1", { schema: list }));
+  assert.ok(
+    logger.lines.some((l) => l.includes("anime/1")),
+    "bad_response: logged where it happens",
+  );
+
+  const unknown = recordingLogger();
+  toProblem(new ApiError({ code: "unknown", message: "teapot" }), unknown);
+  assert.ok(
+    unknown.lines.some((l) => l.includes("teapot")),
+    "unknown: logged by toProblem",
+  );
+
+  const bug = recordingLogger();
+  assert.match(toProblem(new TypeError("kaboom"), bug).type, /#internal$/);
+  assert.ok(
+    bug.lines.some((l) => l.includes("kaboom") && l.includes("at ")),
+    "a bug: logged with stack",
+  );
+
+  const drops = recordingLogger();
+  const dropHttp = new HttpClient({ baseUrl: "https://example.test", logger: drops });
+  installFetch(
+    t,
+    mockFetch(() => jsonResponse({ data: [{ mal_id: 1 }, { mal_id: "x" }] })),
+  );
+  await dropHttp.getJson("anime", { schema: list });
+  assert.ok(
+    drops.lines.some((l) => l.includes("left out 1 malformed entries of anime")),
+    "drops logged",
+  );
+});
