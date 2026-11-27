@@ -63,8 +63,9 @@ export class MalAuthManager {
   readonly #logger: Logger;
   readonly #store: TokenStore | undefined;
   // The one source of truth for the tokens: env credentials only seed it when there is no store
-  // file yet (an emptied or unusable one wins), and nothing is mixed in from outside later. #state is only ever replaced,
-  // never mutated, so "replaced while a request was in flight" is an identity check.
+  // file yet (an emptied or unusable one wins), and nothing is mixed in from outside later.
+  // #state is only ever replaced, never mutated, so "replaced while a request was in flight" is
+  // an identity check.
   #state: TokenState;
   // The refresh token the store held when we last read or wrote it. Several server processes (one
   // per MCP client) can share one token file; a different value there means another process has
