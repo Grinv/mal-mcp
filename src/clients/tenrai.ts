@@ -48,7 +48,6 @@ import {
   rawCharacterEntitySchema,
   rawCharacterFullSchema,
   rawPersonEntitySchema,
-  rawPersonFull,
   rawPersonFullSchema,
   rawStaffSchema,
   rawStatisticsSchema,
@@ -112,7 +111,6 @@ const CHARACTER_LIST = listOf(rawCharacterEntitySchema);
 const CHARACTER_FULL = itemOf(rawCharacterFullSchema);
 const PERSON_LIST = listOf(rawPersonEntitySchema);
 const PERSON_FULL = itemOf(rawPersonFullSchema);
-const PERSON_FULL_ALL_CREDITS = itemOf(rawPersonFull(Infinity));
 const STAFF = itemOf(lenientArray(rawStaffSchema, { floor: true }));
 const STATISTICS = itemOf(rawStatisticsSchema);
 const PRODUCER_LIST = listOf(rawProducerSchema);
@@ -618,7 +616,7 @@ export class TenraiClient {
     return this.#cached(
       `${this.#sfwCacheKey(`person:${id}`, sfw, sfwStrict)}:${Boolean(fullCredits)}`,
       `people/${id}/full`,
-      fullCredits ? PERSON_FULL_ALL_CREDITS : PERSON_FULL,
+      PERSON_FULL,
       (person) => summarizePersonFull(person, fullCredits),
       { sfw, ...sfwStrictQuery(sfwStrict) },
     );

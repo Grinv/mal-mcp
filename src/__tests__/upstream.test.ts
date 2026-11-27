@@ -81,8 +81,8 @@ test("lenientArray with floor fails when every element is malformed, not when th
   assert.equal(partial.data.length, 1);
 });
 
-// A drop is noted only where the shaper would have shown the element: past `shown`, or outside
-// `shownIf`, it costs the agent nothing, so "this result is incomplete" would be false.
+// A drop is noted only where the shaper would have shown the element: past `shown` it costs the
+// agent nothing, so "this result is incomplete" would be false.
 test("lenientArray notes only drops the shaper would have shown", () => {
   const notesOf = (schema: z.ZodType, data: unknown) => {
     const notes: CallNotes = {};
@@ -92,9 +92,4 @@ test("lenientArray notes only drops the shaper would have shown", () => {
   const three = [{ mal_id: 1 }, { mal_id: 2 }, { mal_id: "bad" }];
   assert.deepEqual(notesOf(lenientArray(item, { shown: 2 }), three), {});
   assert.deepEqual(notesOf(lenientArray(item, { shown: 3 }), three), { dropped: 1 });
-  const japaneseOnly = lenientArray(z.looseObject({ language: z.string(), name: z.string() }), {
-    shownIf: (v) => (v as { language?: unknown }).language === "Japanese",
-  });
-  assert.deepEqual(notesOf(japaneseOnly, [{ language: "English", name: 5 }]), {});
-  assert.deepEqual(notesOf(japaneseOnly, [{ language: "Japanese", name: 5 }]), { dropped: 1 });
 });

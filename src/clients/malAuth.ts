@@ -43,10 +43,12 @@ const DEAD_REFRESH_TOKEN = new Set(["invalid_grant", "invalid_request"]);
 
 // A token request is never abandoned on a cancel (lib/http.ts), but a timeout still ends it — and
 // MAL may already have rotated the refresh token by then, leaving the stored one spent. A slow
-// answer is the lesser evil, so token requests wait well past HTTP_TIMEOUT_MS's 15 s default.
+// answer is the lesser evil, so token requests wait at least this long (or HTTP_TIMEOUT_MS, if
+// set higher).
 const TOKEN_TIMEOUT_MS = 60_000;
 export class MalAuthManager {
   readonly #oauth: HttpClient;
+  readonly #tokenTimeoutMs: number;
   readonly #oauthBaseUrl: string;
   readonly #oauthPort: number;
   readonly #auth: Config["auth"];
@@ -82,6 +84,7 @@ export class MalAuthManager {
       timeoutMs: config.httpTimeoutMs,
       retries: config.httpRetries,
     });
+    this.#tokenTimeoutMs = Math.max(TOKEN_TIMEOUT_MS, config.httpTimeoutMs);
     this.#oauthBaseUrl = config.malOauthBaseUrl;
     this.#oauthPort = config.oauthPort;
 
@@ -220,7 +223,7 @@ export class MalAuthManager {
         body,
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         retries: 0,
-        timeoutMs: TOKEN_TIMEOUT_MS,
+        timeoutMs: this.#tokenTimeoutMs,
         schema: TokenResponseSchema,
       });
     } catch (err) {
@@ -410,7 +413,7 @@ export class MalAuthManager {
       body,
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       retries: 0,
-      timeoutMs: TOKEN_TIMEOUT_MS,
+      timeoutMs: this.#tokenTimeoutMs,
       schema: TokenResponseSchema,
     });
     this.#state = {

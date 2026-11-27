@@ -31,9 +31,6 @@ interface LenientOptions {
   /** How many kept elements the shaper shows (it cuts the rest): a drop past that point loses
    *  the agent nothing, so it isn't noted. The output is not cut here. */
   shown?: number;
-  /** Which elements the shaper shows (it filters the rest out, e.g. non-Japanese voice actors):
-   *  a drop it would have hidden anyway isn't noted. */
-  shownIf?: (raw: unknown) => boolean;
 }
 
 /** An array whose invalid elements are left out instead of failing the whole response; a drop
@@ -44,7 +41,7 @@ interface LenientOptions {
  *  which z.array(z.unknown()) alone would erase for check-spec and the shapers.) */
 export function lenientArray<T extends z.ZodType>(
   item: T,
-  { floor = false, shown = Infinity, shownIf }: LenientOptions = {},
+  { floor = false, shown = Infinity }: LenientOptions = {},
 ) {
   return z.array(z.unknown()).transform((items, ctx) => {
     const kept: z.output<T>[] = [];
@@ -52,7 +49,7 @@ export function lenientArray<T extends z.ZodType>(
     for (const element of items) {
       const own: CallNotes = {};
       const result = callNotes.run(own, () => item.safeParse(element));
-      const visible = kept.length < shown && (shownIf?.(element) ?? true);
+      const visible = kept.length < shown;
       if (!result.success) {
         if (visible) dropped += 1;
         continue;

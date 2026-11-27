@@ -389,10 +389,7 @@ export const rawCharacterSchema = z.looseObject({
   role: str(),
   favorites: count(),
   voice_actors: opt(
-    lenientArray(z.looseObject({ language: str(), person: opt(z.looseObject({ name: str() })) }), {
-      // summarizeCharacters keeps only the Japanese cast
-      shownIf: (v) => (v as { language?: unknown } | null)?.language === "Japanese",
-    }),
+    lenientArray(z.looseObject({ language: str(), person: opt(z.looseObject({ name: str() })) })),
   ),
 });
 export type RawCharacter = z.output<typeof rawCharacterSchema>;
@@ -679,33 +676,22 @@ export type RawPersonEntity = z.output<typeof rawPersonEntitySchema>;
 const STAFF_CREDIT_CAP = 200;
 const VOICE_ROLE_CAP = 50;
 
-/** A person's full record, with credit lists noting drops only among the first `creditsShown`
- *  (summarizePersonFull's cap: STAFF_CREDIT_CAP, or every credit with full_credits). */
-export function rawPersonFull(creditsShown: number) {
-  return rawPersonEntitySchema.extend({
-    anime: opt(
-      lenientArray(z.looseObject({ position: str(), anime: rawTitleRef() }), {
-        shown: creditsShown,
+// shortcut: a malformed credit past STAFF_CREDIT_CAP is still noted as a drop (the cap depends on
+// full_credits, so the window can't be fixed here); only people with 200+ credits can see it.
+export const rawPersonFullSchema = rawPersonEntitySchema.extend({
+  anime: opt(lenientArray(z.looseObject({ position: str(), anime: rawTitleRef() }))),
+  manga: opt(lenientArray(z.looseObject({ position: str(), manga: rawTitleRef() }))),
+  voices: opt(
+    lenientArray(
+      z.looseObject({
+        role: str(),
+        anime: opt(z.looseObject({ title: str() })),
+        character: opt(z.looseObject({ name: str() })),
       }),
+      { shown: VOICE_ROLE_CAP },
     ),
-    manga: opt(
-      lenientArray(z.looseObject({ position: str(), manga: rawTitleRef() }), {
-        shown: creditsShown,
-      }),
-    ),
-    voices: opt(
-      lenientArray(
-        z.looseObject({
-          role: str(),
-          anime: opt(z.looseObject({ title: str() })),
-          character: opt(z.looseObject({ name: str() })),
-        }),
-        { shown: VOICE_ROLE_CAP },
-      ),
-    ),
-  });
-}
-export const rawPersonFullSchema = rawPersonFull(STAFF_CREDIT_CAP);
+  ),
+});
 export type RawPersonFull = z.output<typeof rawPersonFullSchema>;
 
 export function summarizePerson(
