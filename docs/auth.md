@@ -91,7 +91,8 @@ the refresh token each time it is used, so after the first refresh the env copy
 is spent and `tokens.json` holds the live one. Once the file exists it wins,
 also when MAL rejected the refresh token and the file was left empty: the dead
 token is never sent again, and the server logs that the env vars are unused.
-Run `login_mal`, or delete the file to start from new env tokens.
+Run `login_mal`, or delete the file to start from new env tokens. (A file
+that can't be read or parsed counts as missing; the server logs a warning.)
 
 To obtain these by hand (PKCE `plain`, no secret):
 

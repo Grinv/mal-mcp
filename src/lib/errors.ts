@@ -199,7 +199,6 @@ export function classifyStatus(status: number): ApiErrorCode {
 // key collides with the ubiquitous diagnostic `code` field (Node error codes,
 // our own ApiErrorCode) that logs must keep readable.
 const CREDENTIAL_KEYS = "access_token|refresh_token|client_secret|client_id|code_verifier";
-const TOKEN = "[A-Za-z0-9._~+/%-]+=*";
 
 /** Strip anything that looks like a credential before logging. */
 export function redact(input: string): string {
@@ -208,17 +207,17 @@ export function redact(input: string): string {
       .replace(/Bearer\s+[A-Za-z0-9._~+/-]+=*/gi, "Bearer ***")
       // The Client ID travels as an X-MAL-CLIENT-ID header on official-API reads.
       .replace(/(X-MAL-CLIENT-ID\s*:\s*)\S+/gi, "$1***")
-      // Every other shape by the value's own form, not by how the text around it is encoded:
-      // key=value (form bodies), "key":"value" (JSON), \"key\":\"value\" (a JSON string in a
-      // JSON-encoded log argument), \\"key\\": or key: '...' (util.inspect, which doubles
-      // backslashes) — the key, any quoting and a `:`/`=`, then the token itself. A token is
-      // base64url/JWT-shaped, so the mask ends where it does: never past it, and a value cut
-      // mid-token is masked too.
-      // shortcut: a value with a char outside that set (an escaped `\/`) keeps its tail; MAL's
-      // tokens and Client IDs never hold one — widen TOKEN if a credential ever does.
+      // key=value: a form body.
+      .replace(new RegExp(`\\b(${CREDENTIAL_KEYS})=[^&\\s"'\\\\]+`, "gi"), "$1=***")
+      // A quoted value, at any escaping depth: "key":"v" (JSON), \"key\":\"v\" (a JSON string in
+      // a JSON-encoded log argument), \\"key\\": (util.inspect doubles backslashes), key: 'v'
+      // (util.inspect's own quoting). The quote before the value is what tells it from prose
+      // ("refresh_token: is missing" is kept). The value runs to its closing quote — a backslash
+      // run is consumed unless a quote follows it (that is the closer, or an escaped quote) — or
+      // to a line end, so a value cut mid-way never swallows the stack lines after it.
       .replace(
         new RegExp(
-          `\\b(${CREDENTIAL_KEYS})((?:\\\\*["'])?\\s*[:=]\\s*(?:\\\\*["'])?)${TOKEN}`,
+          `\\b(${CREDENTIAL_KEYS})((?:\\\\*["'])?\\s*:\\s*\\\\*["'])(?:[^"'\\\\\\n]|\\\\+[^"'\\\\\\n])*`,
           "gi",
         ),
         "$1$2***",

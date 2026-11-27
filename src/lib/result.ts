@@ -118,8 +118,8 @@ const PROBLEMS: Record<ProblemCode, { title: string; advice?: string }> = {
   unauthorized: {
     title: "MyAnimeList rejected the authorization",
     advice:
-      "It may be missing or expired. Run the login_mal tool to (re)authorize, or set " +
-      "MAL_CLIENT_ID + MAL_REFRESH_TOKEN to enable automatic token refresh. See docs/auth.md.",
+      "It may be missing or expired. Run the login_mal tool to (re)authorize (or, before any " +
+      "token file exists, set MAL_CLIENT_ID + MAL_REFRESH_TOKEN). See docs/auth.md.",
   },
   forbidden: {
     title: "MyAnimeList denied access",
@@ -214,6 +214,8 @@ export function toProblem(err: unknown, logger: Logger): Problem {
         `${title}${status}.`,
         hint && HINTS[hint].replacesAdvice ? undefined : advice,
         err.retryable ? RETRY : undefined,
+        // Redacted where it came in (lib/http.ts) and again here, where it leaves the process for the
+        // agent, as the logger does for logs: an ApiError built anywhere else is covered too.
         err.upstreamReason ? `The upstream said: "${redact(err.upstreamReason)}"` : undefined,
         hint ? HINTS[hint].text : undefined,
       ]

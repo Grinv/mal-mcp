@@ -62,8 +62,8 @@ export class MalAuthManager {
   readonly #auth: Config["auth"];
   readonly #logger: Logger;
   readonly #store: TokenStore | undefined;
-  // The one source of truth for the tokens: env credentials only seed it (when the store has
-  // none), and nothing is ever mixed in from outside it later. #state is only ever replaced,
+  // The one source of truth for the tokens: env credentials only seed it (when there is no store
+  // file yet; an emptied one is "logged out" and wins), and nothing is mixed in from outside later. #state is only ever replaced,
   // never mutated, so "replaced while a request was in flight" is an identity check.
   #state: TokenState;
   // The refresh token the store held when we last read or wrote it. Several server processes (one

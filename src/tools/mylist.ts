@@ -29,7 +29,8 @@ const NEEDS_TOKEN =
   "MCP client config, then run the `login_mal` tool once to authorize — it stores the " +
   "token and refreshes it automatically afterwards. See docs/auth.md. (Alternatives: " +
   "pre-supply the MAL_CLIENT_ID + MAL_REFRESH_TOKEN pair, or a standalone MAL_ACCESS_TOKEN " +
-  "that expires in ~30 days.)";
+  "that expires in ~30 days — used only while no token file exists yet: after MyAnimeList " +
+  "rejected a refresh token, run login_mal, or delete the file the server log names.)";
 
 const animeListStatus = z.enum(ANIME_LIST_STATUSES).describe("List status bucket.");
 const mangaListStatus = z.enum(MANGA_LIST_STATUSES).describe("List status bucket.");

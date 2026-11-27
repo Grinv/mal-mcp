@@ -4,7 +4,7 @@
 import { inspect } from "node:util";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, rmSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
@@ -266,6 +266,13 @@ test("logs: a credential escaped inside a JSON string is masked", () => {
     }),
   );
   assert.ok(!redact(inspected).includes("R-secret"));
+  // The whole value, whatever it holds (an escaped slash, spaces), and only the value: prose after a
+  // bare `key:` is kept, and a value cut mid-way stops at its line, keeping the stack.
+  assert.ok(!redact(String.raw`{"refresh_token":"R\/sec-tail"}`).includes("sec-tail"));
+  assert.ok(!redact('{"access_token":"a b sec-tail"}').includes("sec-tail"));
+  const prose = "The refresh_token: parameter is missing";
+  assert.equal(redact(prose), prose);
+  assert.match(redact(inspect(new Error('x {"access_token":"A-sec'))), /\n {4}at /);
   // Masking never runs past the value: what follows a cut or backslash-ending value is kept.
   const cut = JSON.stringify({ m: 'x {"access_token":"A-sec', status: 401, path: "/v2/users/@me" });
   assert.match(redact(cut), /"status":401,"path":"\/v2\/users\/@me"/);
@@ -354,6 +361,19 @@ test("hints: each row of the policy table", async (t) => {
 // The env tokens only start a store that doesn't exist yet: a rotating refresh token is spent
 // after first use, and an emptied store is "logged out", not absent — so a restart neither replays
 // the dead env token nor claims the tools work. The log says how to start from env again.
+// Its tokens are lost either way: an unreadable store doesn't also lock the env tokens out.
+test("token state: a store file that can't be parsed counts as absent", (t) => {
+  const storePath = join(tmpdir(), `mal-mcp-policy-${randomUUID()}.json`);
+  t.after(() => rmSync(storePath, { force: true }));
+  writeFileSync(storePath, "{not json");
+  const client = new MalClient(
+    loadConfig({ MAL_CLIENT_ID: "cid", MAL_REFRESH_TOKEN: "R-env" }),
+    silentLogger(),
+    new TokenStore(storePath, silentLogger()),
+  );
+  assert.equal(client.isConfigured(), true);
+});
+
 test("token state: a restart after a dead verdict keeps the store, not the env token", async (t) => {
   const storePath = join(tmpdir(), `mal-mcp-policy-${randomUUID()}.json`);
   t.after(() => rmSync(storePath, { force: true }));

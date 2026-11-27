@@ -3,7 +3,7 @@
 // uniform mapping of failures to ApiError. Every body is read through the caller's schema, so
 // nothing past this file sees an unchecked upstream value.
 import type { z } from "zod";
-import { ApiError, classifyStatus, parseUpstream, type Credential } from "./errors.ts";
+import { ApiError, classifyStatus, parseUpstream, redact, type Credential } from "./errors.ts";
 import { callSignal, cancelledError, delay, raceAbort } from "./cancel.ts";
 import { callNotes, note, type CallNotes } from "./notes.ts";
 import type { Logger } from "./logger.ts";
@@ -218,10 +218,11 @@ async function toHttpError(res: Response, credential?: Credential): Promise<ApiE
   }
   // Prefer the structured `message`; fall back to the raw body for non-JSON (logs only).
   const body = parseErrorBody(raw);
-  // Capped at 500 chars (a `message` can be a stack dump). Not redacted here: the two places text
-  // leaves the process do it, the logger and toProblem (redact() masks a cut token as well).
-  const reason = body?.message?.slice(0, 500) || undefined;
-  const logged = reason ?? raw.slice(0, 500);
+  // Redacted here, where upstream text comes in, so an ApiError never holds a credential however
+  // it is printed later. Capped at 500 chars first (a `message` can be a stack dump): redact()
+  // masks a value cut by the cap as well.
+  const reason = body?.message ? redact(body.message.slice(0, 500)) || undefined : undefined;
+  const logged = reason ?? redact(raw.slice(0, 500));
   const retryAfter = parseRetryAfter(res.headers.get("retry-after"));
   return new ApiError({
     code,
