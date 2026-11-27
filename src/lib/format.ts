@@ -381,7 +381,10 @@ export const rawCharacterSchema = z.looseObject({
   role: str(),
   favorites: count(),
   voice_actors: opt(
-    lenientArray(z.looseObject({ language: str(), person: opt(z.looseObject({ name: str() })) })),
+    lenientArray(z.looseObject({ language: str(), person: opt(z.looseObject({ name: str() })) }), {
+      // summarizeCharacters keeps only the Japanese cast
+      shownIf: (v) => (v as { language?: unknown } | null)?.language === "Japanese",
+    }),
   ),
 });
 export type RawCharacter = z.output<typeof rawCharacterSchema>;
@@ -658,21 +661,6 @@ export const rawPersonEntitySchema = z.looseObject({
 });
 export type RawPersonEntity = z.output<typeof rawPersonEntitySchema>;
 
-export const rawPersonFullSchema = rawPersonEntitySchema.extend({
-  anime: opt(lenientArray(z.looseObject({ position: str(), anime: rawTitleRef() }))),
-  manga: opt(lenientArray(z.looseObject({ position: str(), manga: rawTitleRef() }))),
-  voices: opt(
-    lenientArray(
-      z.looseObject({
-        role: str(),
-        anime: opt(z.looseObject({ title: str() })),
-        character: opt(z.looseObject({ name: str() })),
-      }),
-    ),
-  ),
-});
-export type RawPersonFull = z.output<typeof rawPersonFullSchema>;
-
 /** Default ceiling on a person's staff-credit lists. Measured against Tenrai before picking it:
  *  over a random sample of 25 people the median is 1 credit and the 90th percentile 23, and even
  *  well-known directors sit far below this (Anno 77, Kanno 62, Watanabe 50). Only the extreme
@@ -681,6 +669,36 @@ export type RawPersonFull = z.output<typeof rawPersonFullSchema>;
  *  worth asking about. Tenrai has no pagination on any /people/{id}/* route, so this is the only
  *  place such a limit can live. */
 const STAFF_CREDIT_CAP = 200;
+const VOICE_ROLE_CAP = 50;
+
+/** A person's full record, with credit lists noting drops only among the first `creditsShown`
+ *  (summarizePersonFull's cap: STAFF_CREDIT_CAP, or every credit with full_credits). */
+export function rawPersonFull(creditsShown: number) {
+  return rawPersonEntitySchema.extend({
+    anime: opt(
+      lenientArray(z.looseObject({ position: str(), anime: rawTitleRef() }), {
+        shown: creditsShown,
+      }),
+    ),
+    manga: opt(
+      lenientArray(z.looseObject({ position: str(), manga: rawTitleRef() }), {
+        shown: creditsShown,
+      }),
+    ),
+    voices: opt(
+      lenientArray(
+        z.looseObject({
+          role: str(),
+          anime: opt(z.looseObject({ title: str() })),
+          character: opt(z.looseObject({ name: str() })),
+        }),
+        { shown: VOICE_ROLE_CAP },
+      ),
+    ),
+  });
+}
+export const rawPersonFullSchema = rawPersonFull(STAFF_CREDIT_CAP);
+export type RawPersonFull = z.output<typeof rawPersonFullSchema>;
 
 export function summarizePerson(
   p: RawPersonEntity,
@@ -729,11 +747,13 @@ export function summarizePersonFull(
     total_manga_credits: manga.length > cap ? manga.length : undefined,
     // Voiced roles can be huge for prolific actors; cap to keep the payload sane.
     voice_roles: nonEmpty(
-      (p.voices ?? []).slice(0, 50).map((v): Item<typeof personEntitySchema, "voice_roles"> => ({
-        role: v.role,
-        character: v.character?.name,
-        anime: v.anime?.title,
-      })),
+      (p.voices ?? [])
+        .slice(0, VOICE_ROLE_CAP)
+        .map((v): Item<typeof personEntitySchema, "voice_roles"> => ({
+          role: v.role,
+          character: v.character?.name,
+          anime: v.anime?.title,
+        })),
     ),
   };
 }
@@ -975,24 +995,23 @@ export type RawStack = z.output<typeof rawStackSchema>;
 
 // /stacks/{id} adds the entries; the list endpoints are read without them.
 export const rawStackFullSchema = rawStackSchema.extend({
-  entries: opt(
-    lenientArray(
-      z.looseObject({
-        mal_id: id(),
-        position: opt(z.int().positive()),
-        title: str(),
-        title_english: str(),
-        type: str(),
-        episodes: count(),
-        aired_from_year: year(),
-        volumes: count(),
-        published_from_year: year(),
-        author_score: opt(z.number()),
-        note: str(),
-        url: str(),
-        images: opt(rawImagesSchema),
-      }),
-    ),
+  // Required (the spec lists it, and every stack checked live has it): it is the response.
+  entries: lenientArray(
+    z.looseObject({
+      mal_id: id(),
+      position: opt(z.int().positive()),
+      title: str(),
+      title_english: str(),
+      type: str(),
+      episodes: count(),
+      aired_from_year: year(),
+      volumes: count(),
+      published_from_year: year(),
+      author_score: opt(z.number()),
+      note: str(),
+      url: str(),
+      images: opt(rawImagesSchema),
+    }),
   ),
 });
 export type RawStackFull = z.output<typeof rawStackFullSchema>;

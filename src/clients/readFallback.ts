@@ -100,6 +100,7 @@ export async function withFallback<T>(
         retryable: err.retryable,
         message: err.message,
         upstreamReason: err.upstreamReason,
+        upstreamError: err.upstreamError,
         cause: err,
         hint: "client_id_would_help",
       });
@@ -112,14 +113,16 @@ export async function withFallback<T>(
     } catch (fallbackErr) {
       // The caller cancelled while the fallback ran: that is the outcome, not a second outage.
       if (isCancelled(fallbackErr)) throw fallbackErr;
+      // Anything but an ApiError is a bug in our own fallback path (a shaper, say): it must
+      // surface as internal, not hide behind Tenrai's outage or a stale copy.
+      if (!(fallbackErr instanceof ApiError)) throw fallbackErr;
       // The fallback's own error must never be the one the agent sees: it describes a backend the
       // caller never asked for, and its code misdirects. A 401 from a revoked Client ID reads as
       // "run login_mal" on a read tool that needs no token; a 404 reads as "no such entry" for an
       // entry that exists. Log it for whoever runs the server, then rethrow the ORIGINAL Tenrai
       // failure, since result.ts turns its code/status/retryable into the tool's message.
-      const detail = fallbackErr instanceof ApiError ? fallbackErr.code : "non-ApiError";
       logger.warn(
-        `Official MAL API fallback for ${label} also failed (${detail}); ` +
+        `Official MAL API fallback for ${label} also failed (${fallbackErr.code}); ` +
           `rethrowing the original Tenrai ${err.code}`,
         fallbackErr,
       );
@@ -131,6 +134,7 @@ export async function withFallback<T>(
         // as "the official API was fine".
         message: `${err.message} (the official MAL API fallback also failed)`,
         upstreamReason: err.upstreamReason,
+        upstreamError: err.upstreamError,
         cause: err,
         hint: "fallback_also_failed",
       });

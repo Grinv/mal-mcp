@@ -58,7 +58,15 @@ export class HttpClient {
     // Its own notes record only to log what the schema left out (lib/upstream.ts's lenientArray):
     // the agent hears of it through the result's notice, whoever runs the server through here.
     const seen: CallNotes = {};
-    const data = callNotes.run(seen, () => parseUpstream(options.schema, body, path));
+    let data: z.output<S>;
+    try {
+      data = callNotes.run(seen, () => parseUpstream(options.schema, body, path));
+    } catch (err) {
+      // Logged here, where it happens: a fallback or a cached copy may cover it, and then
+      // nothing downstream ever reports these diagnostics (which fields, which path).
+      this.#opts.logger.warn(err instanceof Error ? err.message : String(err));
+      throw err;
+    }
     if (seen.dropped)
       this.#opts.logger.warn(`left out ${seen.dropped} malformed entries of ${path}`);
     note(seen);
@@ -157,6 +165,8 @@ export class HttpClient {
       try {
         return JSON.parse(text) as unknown;
       } catch (err) {
+        // Logged here for the same reason as a schema mismatch (requestJson).
+        this.#opts.logger.warn(`Upstream returned invalid JSON for ${url}: ${text.slice(0, 200)}`);
         throw new ApiError({
           code: "bad_response",
           message: "Upstream returned invalid JSON",

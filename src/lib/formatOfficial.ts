@@ -75,10 +75,16 @@ export const OFFICIAL_RATING: Record<string, string> = {
   rx: "Rx - Hentai",
 };
 
+/** `table`'s own entry for `v`: a plain `table[v]` would hand back Object.prototype members
+ *  ("constructor", "toString") as labels for an upstream value that happens to be one. */
+function label(table: Record<string, string>, v: string): string | undefined {
+  return Object.hasOwn(table, v) ? table[v] : undefined;
+}
+
 function mapped(table: Record<string, string>, v: string | undefined): string | undefined {
   // "unknown" is the official API's placeholder; Tenrai has null there, so the field is omitted.
   if (!v || v === "unknown") return undefined;
-  return table[v] ?? v;
+  return label(table, v) ?? v;
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -143,7 +149,7 @@ const OFFICIAL_SOURCE_LABELS: Record<string, string> = {
 
 function officialSource(s: string | undefined): string | undefined {
   if (!s) return undefined;
-  return OFFICIAL_SOURCE_LABELS[s] ?? s;
+  return label(OFFICIAL_SOURCE_LABELS, s) ?? s;
 }
 
 // The official API gives episode duration in seconds; Tenrai's own `duration` field is already
@@ -258,7 +264,7 @@ export function summarizeOfficialAnime(n: OfficialAnimeNode): Out<typeof animeSu
     title_english: n.alternative_titles?.en,
     type: mapped(OFFICIAL_ANIME_MEDIA_TYPE, n.media_type),
     episodes: n.num_episodes || undefined,
-    status: (n.status && OFFICIAL_ANIME_STATUS[n.status]) ?? n.status,
+    status: (n.status && label(OFFICIAL_ANIME_STATUS, n.status)) ?? n.status,
     airing: n.status === "currently_airing",
     score: score(n.mean),
     rank: n.rank,
@@ -379,15 +385,14 @@ export function summarizeOfficialRecommendations(
 const numericCount = () => opt(z.coerce.number().int().nonnegative());
 export const officialAnimeStatisticsSchema = z.looseObject({
   num_list_users: count(),
-  status: opt(
-    z.looseObject({
-      watching: numericCount(),
-      completed: numericCount(),
-      on_hold: numericCount(),
-      dropped: numericCount(),
-      plan_to_watch: numericCount(),
-    }),
-  ),
+  // Required: it is what `fields=statistics` asks for, and MAL always sends it (checked live).
+  status: z.looseObject({
+    watching: numericCount(),
+    completed: numericCount(),
+    on_hold: numericCount(),
+    dropped: numericCount(),
+    plan_to_watch: numericCount(),
+  }),
 });
 export type OfficialAnimeStatistics = z.output<typeof officialAnimeStatisticsSchema>;
 
@@ -400,11 +405,11 @@ export function summarizeOfficialAnimeStatistics(
   s: OfficialAnimeStatistics,
 ): Out<typeof statisticsSchema> {
   return {
-    watching: s.status?.watching,
-    completed: s.status?.completed,
-    on_hold: s.status?.on_hold,
-    dropped: s.status?.dropped,
-    plan_to_watch: s.status?.plan_to_watch,
+    watching: s.status.watching,
+    completed: s.status.completed,
+    on_hold: s.status.on_hold,
+    dropped: s.status.dropped,
+    plan_to_watch: s.status.plan_to_watch,
     total: s.num_list_users,
   };
 }
@@ -420,7 +425,7 @@ export function summarizeOfficialManga(n: OfficialMangaNode): Out<typeof mangaSu
     type: mapped(OFFICIAL_MANGA_MEDIA_TYPE, n.media_type),
     chapters: n.num_chapters || undefined,
     volumes: n.num_volumes || undefined,
-    status: (n.status && OFFICIAL_MANGA_STATUS[n.status]) ?? n.status,
+    status: (n.status && label(OFFICIAL_MANGA_STATUS, n.status)) ?? n.status,
     score: score(n.mean),
     rank: n.rank,
     popularity: n.popularity,

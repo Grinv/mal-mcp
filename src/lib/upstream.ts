@@ -22,22 +22,49 @@ export function opt<T extends z.ZodType>(schema: T) {
     .optional();
 }
 
-/** An array whose invalid elements are left out instead of failing the whole response; how many
- *  is noted on the call (lib/notes.ts), so the agent learns the result is incomplete. Each element
- *  parses in its own notes record, kept only if the element is: a dropped element counts once,
- *  not once more for every bad entry nested inside it. (Typed by its element's input and output,
+interface LenientOptions {
+  /** A response's own list (`data`): if every element is malformed, that's systematic drift, not
+   *  a few bad entries — fail the response (bad_response, so the fallback or a cached copy can
+   *  cover it) instead of answering an empty list. Not for nested lists, where one bad genre
+   *  must not cost its entry. */
+  floor?: boolean;
+  /** How many kept elements the shaper shows (it cuts the rest): a drop past that point loses
+   *  the agent nothing, so it isn't noted. The output is not cut here. */
+  shown?: number;
+  /** Which elements the shaper shows (it filters the rest out, e.g. non-Japanese voice actors):
+   *  a drop it would have hidden anyway isn't noted. */
+  shownIf?: (raw: unknown) => boolean;
+}
+
+/** An array whose invalid elements are left out instead of failing the whole response; a drop
+ *  that the shaper would have shown is noted on the call (lib/notes.ts), so the agent learns the
+ *  result is incomplete — and only then: notes are scoped to what the agent sees. Each element
+ *  parses in its own notes record, kept only with the element: a dropped element counts once,
+ *  not again for every bad entry nested inside it. (Typed by its element's input and output,
  *  which z.array(z.unknown()) alone would erase for check-spec and the shapers.) */
-export function lenientArray<T extends z.ZodType>(item: T) {
-  return z.array(z.unknown()).transform((items) => {
+export function lenientArray<T extends z.ZodType>(
+  item: T,
+  { floor = false, shown = Infinity, shownIf }: LenientOptions = {},
+) {
+  return z.array(z.unknown()).transform((items, ctx) => {
     const kept: z.output<T>[] = [];
+    let dropped = 0;
     for (const element of items) {
       const own: CallNotes = {};
       const result = callNotes.run(own, () => item.safeParse(element));
-      if (!result.success) continue;
+      const visible = kept.length < shown && (shownIf?.(element) ?? true);
+      if (!result.success) {
+        if (visible) dropped += 1;
+        continue;
+      }
       kept.push(result.data);
-      note(own);
+      if (visible) note(own);
     }
-    if (kept.length < items.length) note({ dropped: items.length - kept.length });
+    if (floor && items.length > 0 && kept.length === 0) {
+      ctx.addIssue({ code: "custom", message: `all ${items.length} elements are malformed` });
+      return z.NEVER;
+    }
+    if (dropped) note({ dropped });
     return kept;
   }) as unknown as z.ZodType<z.output<T>[], z.input<T>[]>;
 }

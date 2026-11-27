@@ -4,7 +4,7 @@ import { z } from "zod";
 import { HttpClient } from "../lib/http.ts";
 import { ApiError } from "../lib/errors.ts";
 import { callSignal } from "../lib/cancel.ts";
-import { silentLogger, jsonResponse, mockFetch, installFetch } from "./helpers.ts";
+import { recordingLogger, silentLogger, jsonResponse, mockFetch, installFetch } from "./helpers.ts";
 
 const any = { schema: z.unknown() };
 const ok = { schema: z.object({ ok: z.boolean() }) };
@@ -334,4 +334,20 @@ test("a tool call's cancellation never aborts a non-GET request", async (t) => {
   setTimeout(() => call.abort(), 5);
   assert.deepEqual(await p, { ok: true });
   assert.equal(aborted, false);
+});
+
+// A schema mismatch is logged where it happens: a fallback or a cached copy may cover it, and
+// then nothing downstream ever reports which path and which fields failed.
+test("a body that fails its schema is logged with its path and fields", async (t) => {
+  installFetch(
+    t,
+    mockFetch(() => jsonResponse({ score: "8.75" })),
+  );
+  const logger = recordingLogger();
+  const http = new HttpClient({ baseUrl: "https://example.test/api", logger });
+  await assert.rejects(
+    http.getJson("anime/1", { schema: z.looseObject({ score: z.number() }) }),
+    (err: unknown) => err instanceof ApiError && err.code === "bad_response",
+  );
+  assert.ok(logger.lines.some((l) => l.includes("anime/1") && l.includes("score")));
 });

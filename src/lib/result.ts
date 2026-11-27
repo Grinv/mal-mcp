@@ -171,11 +171,10 @@ export function toProblem(err: unknown, logger: Logger): Problem {
   if (err instanceof ToolError) return ownProblem(err.code, err.message);
   if (err instanceof ApiError) {
     const { title, advice } = PROBLEMS[err.code];
-    // Nothing else carries these failures' diagnostics (e.g. which field of a MAL response
-    // failed its schema) now that `message` stays out of the text.
-    if (err.code === "unknown" || err.code === "bad_response") {
-      logger.warn(`${err.code} from upstream: ${err.message}`);
-    }
+    // Nothing else carries an unclassified status's diagnostics now that `message` stays out of
+    // the text. (bad_response is logged where it happens, lib/http.ts: a fallback or a cached
+    // copy may cover it, and then it never reaches here.)
+    if (err.code === "unknown") logger.warn(`unknown from upstream: ${err.message}`);
     const status = err.status ? ` (${err.status})` : "";
     return {
       type: TYPE_BASE + err.code,

@@ -59,7 +59,8 @@ export function registerPrompts(server: McpServer, tenrai: TenraiClient): void {
               ? `Recommend anime similar to "${title}".\n` +
                 "Steps: call search_anime to resolve its mal_id, then get_anime_recommendations, " +
                 "then one search_anime call with `ids` set to the top picks' mal_ids to get their " +
-                "scores and genres (get_anime_recommendations doesn't include them). Present 5-8 " +
+                "scores and genres (get_anime_recommendations doesn't include them; if that call " +
+                "fails, call get_anime for each pick instead). Present 5-8 " +
                 "recommendations with a one-line reason each, noting score and genres."
               : "Ask me which anime I'm basing recommendations on before doing anything else — " +
                 "I didn't say which one.",

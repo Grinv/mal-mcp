@@ -95,12 +95,18 @@ describe("toProblem: ApiError", () => {
     }
   });
 
-  test("logs unknown/bad_response diagnostics, since the text no longer carries them", () => {
-    for (const code of ["unknown", "bad_response"] as const) {
+  // bad_response is logged where it happens (lib/http.ts), since a fallback or a cached copy may
+  // cover it and it then never reaches toProblem; logging it here too would double it.
+  test("logs an unknown status's diagnostics, and leaves bad_response to the boundary", () => {
+    for (const [code, logged] of [
+      ["unknown", true],
+      ["bad_response", false],
+    ] as const) {
       const logger = recordingLogger();
       toProblem(new ApiError({ code, message: "shape: missing id" }), logger);
-      assert.ok(
+      assert.equal(
         logger.lines.some((l) => l.includes("shape: missing id")),
+        logged,
         code,
       );
     }

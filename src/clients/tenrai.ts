@@ -48,6 +48,7 @@ import {
   rawCharacterEntitySchema,
   rawCharacterFullSchema,
   rawPersonEntitySchema,
+  rawPersonFull,
   rawPersonFullSchema,
   rawStaffSchema,
   rawStatisticsSchema,
@@ -85,8 +86,11 @@ type Query = Record<string, string | number | boolean | undefined>;
 // maintenance page) is the upstream misbehaving, a bad_response at the boundary (lib/http.ts),
 // which lets withFallback try the official API. A malformed list element is left out
 // (lib/upstream.ts), not the whole page.
-function listOf<T extends z.ZodType>(item: T) {
-  return z.looseObject({ data: lenientArray(item), pagination: opt(rawPaginationSchema) });
+function listOf<T extends z.ZodType>(item: T, shown?: number) {
+  return z.looseObject({
+    data: lenientArray(item, { floor: true, shown }),
+    pagination: opt(rawPaginationSchema),
+  });
 }
 function itemOf<T extends z.ZodType>(item: T) {
   return z.looseObject({ data: item });
@@ -97,23 +101,24 @@ const ANIME_LIST = listOf(rawAnimeSchema);
 const MANGA_LIST = listOf(rawMangaSchema);
 const ANIME_FULL = itemOf(rawAnimeFullSchema);
 const MANGA_FULL = itemOf(rawMangaFullSchema);
-const CHARACTERS = itemOf(lenientArray(rawCharacterSchema));
-const RECOMMENDATIONS = itemOf(lenientArray(rawRecommendationSchema));
+const CHARACTERS = itemOf(lenientArray(rawCharacterSchema, { floor: true }));
+// summarizeRecommendations shows the first 25.
+const RECOMMENDATIONS = itemOf(lenientArray(rawRecommendationSchema, { floor: true, shown: 25 }));
 const RECENT_RECOMMENDATIONS = listOf(rawRecentRecommendationSchema);
-const REVIEWS = listOf(rawReviewSchema);
 const EPISODES = listOf(rawEpisodeSchema);
 const VIDEOS = itemOf(rawAnimeVideosSchema);
-const GENRES = itemOf(lenientArray(rawGenreSchema));
+const GENRES = itemOf(lenientArray(rawGenreSchema, { floor: true }));
 const CHARACTER_LIST = listOf(rawCharacterEntitySchema);
 const CHARACTER_FULL = itemOf(rawCharacterFullSchema);
 const PERSON_LIST = listOf(rawPersonEntitySchema);
 const PERSON_FULL = itemOf(rawPersonFullSchema);
-const STAFF = itemOf(lenientArray(rawStaffSchema));
+const PERSON_FULL_ALL_CREDITS = itemOf(rawPersonFull(Infinity));
+const STAFF = itemOf(lenientArray(rawStaffSchema, { floor: true }));
 const STATISTICS = itemOf(rawStatisticsSchema);
 const PRODUCER_LIST = listOf(rawProducerSchema);
 const PRODUCER_FULL = itemOf(rawProducerFullSchema);
 const MAGAZINE_LIST = listOf(rawMagazineSchema);
-const SEASONS = itemOf(lenientArray(rawSeasonEntrySchema));
+const SEASONS = itemOf(lenientArray(rawSeasonEntrySchema, { floor: true }));
 const NEWS_LIST = listOf(rawNewsItemSchema);
 const STACK_LIST = listOf(rawStackSchema);
 const STACK_FULL = itemOf(rawStackFullSchema);
@@ -431,7 +436,8 @@ export class TenraiClient {
   async #reviews(kind: "anime" | "manga", id: number, limit: number, params: ReviewParams) {
     const res = await this.#http.getJson(`${kind}/${id}/reviews`, {
       query: { ...params },
-      schema: REVIEWS,
+      // Only the first `limit` reviews are shown; a malformed one past them loses nothing.
+      schema: listOf(rawReviewSchema, limit),
     });
     // A malformed review was already left out (listOf), so slicing here can't under-fill `limit`
     // while enough valid reviews exist further in.
@@ -609,7 +615,7 @@ export class TenraiClient {
     return this.#cached(
       `${this.#sfwCacheKey(`person:${id}`, sfw, sfwStrict)}:${Boolean(fullCredits)}`,
       `people/${id}/full`,
-      PERSON_FULL,
+      fullCredits ? PERSON_FULL_ALL_CREDITS : PERSON_FULL,
       (person) => summarizePersonFull(person, fullCredits),
       { sfw, ...sfwStrictQuery(sfwStrict) },
     );

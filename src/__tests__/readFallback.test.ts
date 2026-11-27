@@ -300,3 +300,23 @@ test("withFallback rethrows a cancellation from the fallback as is", async () =>
     (err: unknown) => err instanceof ApiError && err.code === "cancelled" && err.hint === undefined,
   );
 });
+
+// A non-ApiError from the fallback is our own bug (a shaper, say): it must surface as itself
+// (internal), not hide behind Tenrai's outage — which a stale copy could then cover.
+test("withFallback rethrows a bug in the fallback path as is", async () => {
+  const bug = new TypeError("shaper bug");
+  await assert.rejects(
+    withFallback(
+      fakeLogger(),
+      fakeFallback(),
+      "anime details",
+      async () => {
+        throw new ApiError({ code: "server_error", status: 503, message: "503" });
+      },
+      async () => {
+        throw bug;
+      },
+    ),
+    (err: unknown) => err === bug,
+  );
+});

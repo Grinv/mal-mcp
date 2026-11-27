@@ -317,3 +317,16 @@ test('an official media_type of "unknown" is omitted, as Tenrai has null there',
   assert.equal(summarizeOfficialAnime({ id: 1, media_type: "unknown" })["type"], undefined);
   assert.equal(summarizeOfficialManga({ id: 1, media_type: "unknown" })["type"], undefined);
 });
+
+// A plain `table[v]` lookup hands back Object.prototype members ("constructor" -> a function) as
+// the label for an upstream value that happens to be one, which then fails the output schema as
+// an internal error. Unknown values pass through as themselves.
+test("label tables ignore Object.prototype keys", () => {
+  const a = O.summarizeOfficialAnime({
+    id: 1,
+    title: "x",
+    status: "constructor",
+    source: "toString",
+  });
+  assert.equal(a.status, "constructor");
+});

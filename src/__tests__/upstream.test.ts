@@ -66,3 +66,35 @@ test("lenientArray counts a dropped element once, not its nested drops", () => {
   callNotes.run(kept, () => lenientArray(entry).parse([{ mal_id: 1, genres: [{ name: 5 }] }]));
   assert.deepEqual(kept, { dropped: 1 });
 });
+
+// Every element malformed is systematic drift, not a few bad entries: with `floor` the response
+// fails (bad_response at the boundary, so the fallback or a cached copy can cover it) instead of
+// reading as an empty list. An honestly empty list still parses.
+test("lenientArray with floor fails when every element is malformed, not when the list is empty", () => {
+  const list = z.looseObject({ data: lenientArray(item, { floor: true }) });
+  assert.throws(
+    () => parseUpstream(list, { data: [{ mal_id: "1" }, { mal_id: "2" }] }, "anime"),
+    (err: unknown) => err instanceof ApiError && err.code === "bad_response",
+  );
+  assert.deepEqual(parseUpstream(list, { data: [] }, "anime"), { data: [] });
+  const partial = parseUpstream(list, { data: [{ mal_id: 1 }, { mal_id: "2" }] }, "anime");
+  assert.equal(partial.data.length, 1);
+});
+
+// A drop is noted only where the shaper would have shown the element: past `shown`, or outside
+// `shownIf`, it costs the agent nothing, so "this result is incomplete" would be false.
+test("lenientArray notes only drops the shaper would have shown", () => {
+  const notesOf = (schema: z.ZodType, data: unknown) => {
+    const notes: CallNotes = {};
+    callNotes.run(notes, () => schema.parse(data));
+    return notes;
+  };
+  const three = [{ mal_id: 1 }, { mal_id: 2 }, { mal_id: "bad" }];
+  assert.deepEqual(notesOf(lenientArray(item, { shown: 2 }), three), {});
+  assert.deepEqual(notesOf(lenientArray(item, { shown: 3 }), three), { dropped: 1 });
+  const japaneseOnly = lenientArray(z.looseObject({ language: z.string(), name: z.string() }), {
+    shownIf: (v) => (v as { language?: unknown }).language === "Japanese",
+  });
+  assert.deepEqual(notesOf(japaneseOnly, [{ language: "English", name: 5 }]), {});
+  assert.deepEqual(notesOf(japaneseOnly, [{ language: "Japanese", name: 5 }]), { dropped: 1 });
+});

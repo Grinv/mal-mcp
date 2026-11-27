@@ -112,7 +112,7 @@ function pickMangaRankingType(p: RankingParams): string {
 // malformed node is left out (lib/upstream.ts).
 function pageOf<T extends z.ZodType>(node: T) {
   return z.looseObject({
-    data: lenientArray(z.looseObject({ node })),
+    data: lenientArray(z.looseObject({ node }), { floor: true }),
     paging: opt(z.looseObject({ next: opt(z.string()) })),
   });
 }
