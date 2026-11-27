@@ -110,9 +110,9 @@ npm run check:spec     # Tenrai shapers vs notes/tenrai-openapi-spec.json (run a
   (22.x). tsdown reads its target from `engines.node`. `manifest.json`'s
   `compatibility.runtimes.node` declares the same floor for `.mcpb` hosts
   (`manifest.test.ts` keeps it equal to `engines.node`). This floor covers
-  `scripts/` too, not just `src/`. CI tests the exact floor (`"22.18.0"`)
-  plus the newer LTS lines: a bare `22` would resolve to the newest 22.x
-  and let code needing a later minor than the declared floor pass CI. Only
+  `scripts/` too, not just `src/`. CI tests the exact floor (`"22.18.0"`),
+  the newest 22.x (`22`) and the newer LTS lines: a bare `22` alone would
+  let code needing a later minor than the declared floor pass CI. Only
   the tested floor is declared, never an older version the code "should" run
   on: promising a version CI never runs is how the Node 20 floor drifted.
 - `npm run typecheck` (also the first step of `npm run build`) covers `src/`,

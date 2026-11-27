@@ -20,9 +20,10 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest]
-        # The exact floor (package.json engines) rather than "22", which would resolve to the
-        # newest 22.x and let an API added after 22.18 slip through; then the newer LTS lines.
-        node: ["22.18.0", 24, 26]
+        # The exact floor (package.json engines), so an API added after 22.18 can't slip through
+        # (a bare "22" alone would resolve to the newest 22.x); the newest 22.x too, which most
+        # 22-line users run; then the newer LTS lines.
+        node: ["22.18.0", 22, 24, 26]
         # One Windows cell at the floor: the test runner's glob and coverage-exclude patterns,
         # and the login listener tests, are the parts most likely to behave differently there.
         include:
