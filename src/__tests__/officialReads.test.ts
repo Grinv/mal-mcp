@@ -144,7 +144,7 @@ test("searchAnimeOfficial requests the nsfw field so sfw filtering is possible",
   assert.match(url, /fields=[^&]*\bnsfw\b/);
 });
 
-test("searchAnimeOfficial with sfw:true excludes anything not explicitly nsfw=white", async (t) => {
+test("searchAnimeOfficial with sfw:true excludes anything not nsfw=white, and R+/Rx", async (t) => {
   const config = loadConfig({ MAL_CLIENT_ID: "cid" });
   const mock = mockFetch(() =>
     jsonResponse({
@@ -153,6 +153,10 @@ test("searchAnimeOfficial with sfw:true excludes anything not explicitly nsfw=wh
         { node: { id: 2, title: "Suggestive", nsfw: "gray" } },
         { node: { id: 3, title: "Explicit", nsfw: "black" } },
         { node: { id: 4, title: "Unlabeled" } }, // no nsfw field at all — fail closed, excluded
+        // MAL marks R+ titles "white" (High School DxD, live): `sfw` promises to exclude R+.
+        { node: { id: 5, title: "Mild nudity", nsfw: "white", rating: "r+" } },
+        { node: { id: 6, title: "Hentai", nsfw: "white", rating: "rx" } },
+        { node: { id: 7, title: "Teens", nsfw: "white", rating: "pg_13" } },
       ],
     }),
   );
@@ -163,7 +167,7 @@ test("searchAnimeOfficial with sfw:true excludes anything not explicitly nsfw=wh
   };
   assert.deepEqual(
     res.results.map((r) => r["title"]),
-    ["Safe"],
+    ["Safe", "Teens"],
   );
 });
 

@@ -297,6 +297,9 @@ bypopularity, favorite`. Both `client_auth (-)` — no OAuth scope needed,
       So `officialReads.ts` sends `nsfw=true` unless `sfw` is set and keeps its
       client-side `"white"` check only as a backstop (it still matters for
       ranking); `mal.ts` always sends `nsfw=true` for `@me` lists.
+      `"white"` is not Tenrai's `sfw`: MAL marks R+ titles white too (High
+      School DxD, checked 2026-11-28), so the backstop also drops an anime
+      rated `r+` or `rx`.
     - **Season `sort`**: only `anime_num_list_users` takes effect (descending);
       `anime_score` returns the same order as no sort, and an unknown value is
       silently ignored. The fallback maps Tenrai's default members-descending

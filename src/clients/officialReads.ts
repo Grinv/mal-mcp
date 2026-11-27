@@ -117,7 +117,7 @@ function pageOf<T extends z.ZodType>(node: T) {
   });
 }
 type PageSchema = z.ZodType<{
-  data: { node: { nsfw?: string | undefined } }[];
+  data: { node: { nsfw?: string | undefined; rating?: string | undefined } }[];
   paging?: { next?: string | undefined } | undefined;
 }>;
 const ANIME_PAGE = pageOf(officialAnimeNodeSchema);
@@ -133,8 +133,11 @@ const STATISTICS = z.looseObject({ statistics: officialAnimeStatisticsSchema });
 // MAL's own age-rating field: "white" = safe, "gray"/"black" = suggestive/explicit. Fail closed
 // (exclude unless explicitly "white") — this filter's only job is honoring an explicit
 // `sfw: true` request, so treating a missing/unexpected value as unsafe is the correct default.
-function isSfw(node: { nsfw?: string | undefined }): boolean {
-  return node.nsfw === "white";
+// `nsfw` alone isn't Tenrai's `sfw`: MAL marks R+ titles "white" too (High School DxD, checked
+// live), and `sfw` promises to exclude R+ and Rx, so an anime's rating decides as well.
+const ADULT_RATINGS = new Set(["r+", "rx"]);
+function isSfw(node: { nsfw?: string | undefined; rating?: string | undefined }): boolean {
+  return node.nsfw === "white" && !ADULT_RATINGS.has(node.rating ?? "");
 }
 
 export interface OfficialSearchParams {
