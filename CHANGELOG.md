@@ -33,6 +33,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Recognize MyAnimeList's own answer for a spent or revoked refresh token, so the personal-list tools stop re-sending it and say to run `login_mal`; a wrong `MAL_CLIENT_ID` or a garbled token response no longer discards a valid login, and a login that finishes while a refresh is in flight is kept.
+- Explain a bad `submit_mal_redirect` paste (access denied, no `code`, blank) or a redirect from an earlier `login_mal` attempt, instead of reporting an internal error or a bare "rejected as invalid".
+- Report a personal-list page with no data as an upstream error instead of an empty list.
+- Fall back to the official MAL API (or a recent cached copy) when every entry of a Tenrai list is malformed, instead of answering an empty list.
+- Show sub-minute episode durations from the official MAL API as seconds instead of "0 min per ep".
+- Describe `get_seasonal_anime`/`get_upcoming_season`'s `sort`: it defaults to descending, so pass `asc` to get the best `rank`/`popularity` first.
 - Return `get_anime_episodes`' episodes again: Tenrai now sends a null episode image, which made every episode fail its schema and the list come back empty.
 - Stop a cancelled tool call's Tenrai requests, retries and rate-limit queue wait, so it no longer delays the calls after it.
 - Fall back to the official MAL API (or a recent cached copy) when Tenrai's data no longer matches its expected shape, instead of reporting an internal error.

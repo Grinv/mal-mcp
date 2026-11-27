@@ -40,6 +40,11 @@ function errMsg(err: unknown): string {
 // OAuth `error` codes that mean the refresh token itself is dead (see #doRefresh): RFC 6749's
 // `invalid_grant`, and the `invalid_request` MAL actually sends for one.
 const DEAD_REFRESH_TOKEN = new Set(["invalid_grant", "invalid_request"]);
+
+// A token request is never abandoned on a cancel (lib/http.ts), but a timeout still ends it — and
+// MAL may already have rotated the refresh token by then, leaving the stored one spent. A slow
+// answer is the lesser evil, so token requests wait well past HTTP_TIMEOUT_MS's 15 s default.
+const TOKEN_TIMEOUT_MS = 60_000;
 export class MalAuthManager {
   readonly #oauth: HttpClient;
   readonly #oauthBaseUrl: string;
@@ -215,6 +220,7 @@ export class MalAuthManager {
         body,
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         retries: 0,
+        timeoutMs: TOKEN_TIMEOUT_MS,
         schema: TokenResponseSchema,
       });
     } catch (err) {
@@ -404,6 +410,7 @@ export class MalAuthManager {
       body,
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       retries: 0,
+      timeoutMs: TOKEN_TIMEOUT_MS,
       schema: TokenResponseSchema,
     });
     this.#state = {

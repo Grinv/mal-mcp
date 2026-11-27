@@ -79,7 +79,7 @@ export class HttpClient {
     // RFC 9110: a GET is safe, so abandoning it loses nothing. Any other method may change
     // state the server has already applied by the time we'd abort: MAL rotates the refresh
     // token on every refresh, so an aborted token request would spend the old token and drop
-    // the new one, logging the user out. Those always run to completion.
+    // the new one, logging the user out. A cancel never abandons those (a timeout still ends them).
     const signal =
       options.signal ?? ((options.method ?? "GET") === "GET" ? callSignal.getStore() : undefined);
     options = { ...options, signal };

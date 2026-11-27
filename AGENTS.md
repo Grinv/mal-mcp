@@ -150,8 +150,10 @@ npm run check:spec     # Tenrai shapers vs notes/tenrai-openapi-spec.json (run a
   outage). Two rules keep that safe:
   - Only a GET is ever abandoned (RFC 9110: safe). Any other method may have
     changed state by the time we'd abort — MAL rotates the refresh token on
-    every refresh, so an aborted token request would log the user out — so it
-    always runs to completion. Don't pass a call's signal to a non-GET.
+    every refresh, so an aborted token request would log the user out — so a
+    cancel never abandons it. (A timeout still ends any request; token
+    requests wait 60 s for that reason, malAuth.ts's `TOKEN_TIMEOUT_MS`.)
+    Don't pass a call's signal to a non-GET.
   - Shared work lives while someone waits for it: TtlCache's runs go through
     lib/singleflight.ts, which reference-counts waiters and aborts a run only
     when its last waiter cancels. Coalesce new shared work the same way, never

@@ -64,16 +64,22 @@ test("the window counts from the oldest request still inside it", async () => {
   assert.ok(elapsed >= 190 && elapsed < 245, `4th should go at ~200ms, went at ${elapsed}ms`);
 });
 
+// Cancelled while it waits out the interval: the wait ends at once, and the turn is given away
+// unused (no slot recorded), so the next caller waits only what remains of the first interval.
 test("a waiter cancelled in the queue gives its turn away unused", async () => {
-  const limiter = new RateLimiter(50);
-  await limiter.acquire(); // the next acquisition must wait ~50ms
+  const limiter = new RateLimiter(200);
+  await limiter.acquire(); // the next acquisition must wait ~200ms
   const cancelled = new AbortController();
   const queued = limiter.acquire(cancelled.signal);
+  await new Promise((r) => setTimeout(r, 30)); // it is now inside its wait
+  const abortedAt = Date.now();
   cancelled.abort();
-  await queued; // its turn passes at once instead of waiting out the interval
+  await queued;
+  assert.ok(Date.now() - abortedAt < 50, `the cancelled wait took ${Date.now() - abortedAt}ms`);
   const start = Date.now();
   await limiter.acquire();
-  // The cancelled turn recorded no slot, so this one waits only what remains of the first
-  // interval, not a second one on top.
-  assert.ok(Date.now() - start < 70, `expected one interval at most, got ${Date.now() - start}ms`);
+  assert.ok(
+    Date.now() - start < 190,
+    `no extra interval for the unused turn, got ${Date.now() - start}ms`,
+  );
 });

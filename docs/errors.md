@@ -94,8 +94,8 @@ The upstream failed (HTTP 5xx). Retry later.
 
 ## network
 
-The upstream could not be reached, or the request was cancelled by the
-client. Check connectivity.
+The upstream could not be reached. Check connectivity. (A client cancelling
+the call is [cancelled](#cancelled), not this.)
 
 ## timeout
 
@@ -108,10 +108,11 @@ to a cancelled call, so this problem is never seen; it exists so a cancelled
 call is never retried, sent to the official-API fallback, or covered by a
 cached copy. Its pending Tenrai reads are aborted — a read other calls are
 still waiting on (a cached read in flight) only once the last of them cancels
-— and its place in the rate-limit queue is given up unused. Requests that
-change state (a token refresh, a login exchange, a list update) always run to
-completion: aborting one could lose state the server already committed (MAL
-rotates the refresh token on every refresh).
+— and its place in the rate-limit queue is given up unused. A cancel never
+abandons a request that changes state (a token refresh, a login exchange, a
+list update): aborting one could lose state the server already committed (MAL
+rotates the refresh token on every refresh). A timeout still ends any request,
+so token requests wait 60 s rather than the usual `HTTP_TIMEOUT_MS`.
 
 ## bad_request
 

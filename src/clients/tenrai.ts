@@ -164,6 +164,9 @@ function stackQuery(p: StackParams): Query {
   return {
     ...p,
     challenges: p.challenges ?? "false",
+    // Explicit too: per Tenrai's spec, another filter set to `only` lets spoiler stacks through
+    // unless spoilers is stated (not reproduced live, but the field promises false by default).
+    spoilers: p.spoilers ?? "false",
     ...sfwStrictQuery(p.sfw_strict),
   };
 }

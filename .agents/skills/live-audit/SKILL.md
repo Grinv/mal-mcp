@@ -339,10 +339,12 @@ pass on the last group unless something specific points there) for:
   Reporting two different aggregates under one name is silent: nothing errors,
   the number is just not what the caller thinks it is.
 - A `summarize*`/shaper function in `src/lib/format.ts`/`formatOfficial.ts`
-  that doesn't end by calling its paired schema's `.parse()` in
-  `src/lib/format.schemas.ts` — AGENTS.md's schema-first convention requires
-  every shaper validate its own output this way so the shaper and its
-  `outputSchema` can't drift silently.
+  not typed as a mapping from its input schema's `z.output` to its output
+  schema's `z.input` (with nested list entries typed explicitly), or a
+  shaper/client that calls `.parse()` on upstream data itself — AGENTS.md:
+  upstream data is parsed once at the boundary (`getJson`'s `schema`), and
+  the compiler, not a runtime parse, keeps a shaper and its `outputSchema`
+  in step.
 - A schema that landed in the wrong file for its purpose: `format.schemas.ts`
   schemas must be `z.strictObject()` (shaped/summarized output), while
   `clients/mal.ts`'s `MyUserInfoSchema`/`MalListResponseSchema`/

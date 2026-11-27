@@ -210,16 +210,24 @@ export function score(value: number | undefined): number | undefined {
   return value ? value : undefined;
 }
 
+/** `text` cut to at most `max` UTF-16 units plus an ellipsis, never between the two halves of a
+ *  surrogate pair: a lone surrogate (half an emoji) is ill-formed text strict consumers reject,
+ *  and a tool result stays in the conversation. */
+function cut(text: string, max: number): string {
+  const end = /[\uD800-\uDBFF]/.test(text.charAt(max - 1)) ? max - 1 : max;
+  return text.slice(0, end).trimEnd() + "…";
+}
+
 export function trimSynopsis(synopsis: string | undefined, detailed: boolean): string | undefined {
   if (!synopsis) return undefined;
   if (detailed || synopsis.length <= SYNOPSIS_PREVIEW) return synopsis;
-  return synopsis.slice(0, SYNOPSIS_PREVIEW).trimEnd() + "…";
+  return cut(synopsis, SYNOPSIS_PREVIEW);
 }
 
 /** Truncate free text to `max` chars with an ellipsis; drops empty. */
 function clip(text: string | undefined, max: number): string | undefined {
   if (!text) return undefined;
-  return text.length <= max ? text : text.slice(0, max).trimEnd() + "…";
+  return text.length <= max ? text : cut(text, max);
 }
 
 // What a shaper builds: the outputSchema's own type, so the compiler checks every key and value.

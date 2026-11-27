@@ -297,7 +297,15 @@ const seasonListParams = {
         "divisive), `members_gained_7d` = net new members over 7 days (what is catching on now).",
     )
     .optional(),
-  sort: sortDir.optional(),
+  // Unlike search's, this sort applies on its own too (to the default members order), and it
+  // defaults to desc (verified live: order_by=popularity alone puts the least popular first).
+  sort: z
+    .enum(SORT_DIRS)
+    .describe(
+      "Sort direction; defaults to desc (largest value first), with or without `order_by`. For " +
+        "`rank` and `popularity`, where 1 is the best, pass asc to get the best first.",
+    )
+    .optional(),
   ...sfwParams,
   limit: limit.optional(),
   page: page.optional(),

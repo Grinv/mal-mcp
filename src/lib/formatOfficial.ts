@@ -156,6 +156,8 @@ function officialSource(s: string | undefined): string | undefined {
 // a human string ("24 min per ep", "1 hr 30 min per ep") — mirror that format here.
 function formatDuration(seconds: number | undefined): string | undefined {
   if (!seconds) return undefined;
+  // A CM or PV runs seconds: "0 min per ep" would say nothing (Tenrai says "15 sec per ep").
+  if (seconds < 60) return `${seconds} sec per ep`;
   const totalMin = Math.round(seconds / 60);
   const hr = Math.floor(totalMin / 60);
   const min = totalMin % 60;
