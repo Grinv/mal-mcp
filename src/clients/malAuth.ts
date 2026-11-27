@@ -91,6 +91,7 @@ export class MalAuthManager {
       logger,
       timeoutMs: config.httpTimeoutMs,
       retries: config.httpRetries,
+      credential: "client_id",
     });
     this.#tokenTimeoutMs = Math.max(TOKEN_TIMEOUT_MS, config.httpTimeoutMs);
     this.#oauthBaseUrl = config.malOauthBaseUrl;
@@ -411,32 +412,17 @@ export class MalAuthManager {
 
   // Exchange an authorization code for tokens (public PKCE client → no secret),
   // persist them, and clear the pending-login state.
-  /** POST to MAL's token endpoint. `invalid_client` means MAL_CLIENT_ID itself is wrong: the
-   *  hint says so, since the general unauthorized advice (run login_mal) would just fail again. */
-  async #tokenRequest(body: string): Promise<z.output<typeof TokenResponseSchema>> {
-    try {
-      return await this.#oauth.requestJson("token", {
-        method: "POST",
-        body,
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        retries: 0,
-        timeoutMs: this.#tokenTimeoutMs,
-        schema: TokenResponseSchema,
-      });
-    } catch (err) {
-      if (err instanceof ApiError && err.upstreamError === "invalid_client") {
-        throw new ApiError({
-          code: err.code,
-          status: err.status,
-          message: err.message,
-          upstreamReason: err.upstreamReason,
-          upstreamError: err.upstreamError,
-          cause: err,
-          hint: "client_id_rejected",
-        });
-      }
-      throw err;
-    }
+  /** POST to MAL's token endpoint (a refresh or a login code). A wrong MAL_CLIENT_ID comes back
+   *  as `invalid_client`, which result.ts turns into its hint from the error's facts. */
+  #tokenRequest(body: string): Promise<z.output<typeof TokenResponseSchema>> {
+    return this.#oauth.requestJson("token", {
+      method: "POST",
+      body,
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      retries: 0,
+      timeoutMs: this.#tokenTimeoutMs,
+      schema: TokenResponseSchema,
+    });
   }
 
   async #exchangeCode(

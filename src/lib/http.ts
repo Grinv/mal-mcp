@@ -3,7 +3,7 @@
 // uniform mapping of failures to ApiError. Every body is read through the caller's schema, so
 // nothing past this file sees an unchecked upstream value.
 import type { z } from "zod";
-import { ApiError, classifyStatus, parseUpstream, redact } from "./errors.ts";
+import { ApiError, classifyStatus, parseUpstream, redact, type Credential } from "./errors.ts";
 import { callSignal, cancelledError, delay, raceAbort } from "./cancel.ts";
 import { callNotes, note, type CallNotes } from "./notes.ts";
 import type { Logger } from "./logger.ts";
@@ -35,6 +35,8 @@ export interface HttpClientOptions {
   retries?: number;
   /** Gate before each attempt (e.g. a rate limiter); `signal` aborts the wait. */
   beforeRequest?: (signal?: AbortSignal) => Promise<void>;
+  /** The credential every request carries; recorded on each HTTP error (errors.ts). */
+  credential?: Credential;
 }
 
 const MAX_BACKOFF_MS = 8000;
@@ -158,7 +160,7 @@ export class HttpClient {
         throw abortError(err);
       }
 
-      if (!res.ok) throw await toHttpError(res);
+      if (!res.ok) throw await toHttpError(res, this.#opts.credential);
 
       if (res.status === 204) return undefined;
       let text: string;
@@ -207,7 +209,7 @@ interface UpstreamErrorBody {
   error?: string;
 }
 
-async function toHttpError(res: Response): Promise<ApiError> {
+async function toHttpError(res: Response, credential?: Credential): Promise<ApiError> {
   const code = classifyStatus(res.status);
   let raw = "";
   try {
@@ -229,6 +231,7 @@ async function toHttpError(res: Response): Promise<ApiError> {
     // Only a structured reason reaches the agent; a raw body may be an HTML error page.
     ...(reason ? { upstreamReason: reason } : {}),
     ...(body?.error ? { upstreamError: body.error } : {}),
+    credential,
     ...(retryAfter === undefined ? {} : { cause: { retryAfterMs: retryAfter } }),
   });
 }

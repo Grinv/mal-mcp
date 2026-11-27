@@ -331,6 +331,18 @@ mal.test.ts's "keeps the new login")
 | 5xx, network, `bad_response` (a timeout is the same outage path) | not dead: kept                                                                                                                              |
 | a login or refresh finished while it was in flight               | the newer state wins, whether this one succeeded or was rejected — compared by identity, so a login that stored no refresh token counts too |
 
+**Hints — derived from facts** (result.ts `HINTS`; a hint is attached by
+`withHint()` or implied by an error's facts, never hand-built per endpoint)
+
+| Facts                                                                                                                        | Hint the agent reads                                                   |
+| ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| MAL rejects the Client ID: token endpoint `invalid_client`, API `400 "Invalid client id"` or `403` (`credential: client_id`) | `client_id_rejected`, instead of the "run login_mal" advice            |
+| the same on the official-API fallback                                                                                        | Tenrai's error, with `client_id_rejected` (not `fallback_also_failed`) |
+| the fallback fails any other way                                                                                             | Tenrai's error, with `fallback_also_failed`                            |
+| Tenrai's outage with no `MAL_CLIENT_ID` set                                                                                  | `client_id_would_help`                                                 |
+| a dead refresh token                                                                                                         | `refresh_token_rejected`, instead of the general advice                |
+| the same reply from a request that carried no Client ID                                                                      | no Client ID hint                                                      |
+
 **Logs** (stderr; the logger redacts)
 
 | Case                           | Outcome                                                                                                                            |

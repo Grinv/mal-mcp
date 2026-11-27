@@ -2,7 +2,14 @@
 // failures become { isError: true } results (never thrown) so the agent
 // receives an actionable message instead of a protocol error.
 import { inspect } from "node:util";
-import { ApiError, redact, ToolError, type ApiErrorCode, type ApiErrorHint } from "./errors.ts";
+import {
+  ApiError,
+  clientIdRejected,
+  redact,
+  ToolError,
+  type ApiErrorCode,
+  type ApiErrorHint,
+} from "./errors.ts";
 import type { Logger } from "./logger.ts";
 import { hasNotes, type CallNotes } from "./notes.ts";
 import { META_PREFIX, REPO_URL } from "../version.ts";
@@ -146,22 +153,34 @@ export const PROBLEM_CODES = Object.keys(PROBLEMS) as ProblemCode[];
 
 // Prose for each ApiErrorHint — the sole place hint text is authored. Clients (e.g.
 // readFallback.ts) only attach the marker fact; they never construct user-facing copy.
-const HINT_TEXT: Record<ApiErrorHint, string> = {
-  client_id_would_help:
-    "Tip: setting the MAL_CLIENT_ID environment variable would let this retry via the official " +
-    "MAL API when Tenrai has trouble (no login needed) — see docs/auth.md.",
-  fallback_also_failed: "The official MAL API fallback failed too.",
-  refresh_token_rejected:
-    "The stored refresh token has expired or been revoked, so it can't be renewed " +
-    "automatically: run login_mal.",
-  no_login_in_progress: "No login is in progress: run login_mal first.",
-  client_id_rejected:
-    "MyAnimeList doesn't recognize MAL_CLIENT_ID: check it against your app at " +
-    "https://myanimelist.net/apiconfig. Logging in again won't help until it's fixed; a stored " +
-    "login is kept.",
-  oauth_state_mismatch:
-    "This redirect belongs to an earlier login_mal attempt. Open the newest authorize URL " +
-    "login_mal returned, click Allow, and paste the URL that one leads to.",
+// `replacesAdvice`: the hint contradicts its code's general advice for this occurrence (that
+// advice suggests the very setup that just failed), so it is shown instead of it.
+const HINTS: Record<ApiErrorHint, { text: string; replacesAdvice?: true }> = {
+  client_id_would_help: {
+    text:
+      "Tip: setting the MAL_CLIENT_ID environment variable would let this retry via the " +
+      "official MAL API when Tenrai has trouble (no login needed) — see docs/auth.md.",
+  },
+  fallback_also_failed: { text: "The official MAL API fallback failed too." },
+  refresh_token_rejected: {
+    text:
+      "The stored refresh token has expired or been revoked, so it can't be renewed " +
+      "automatically: run login_mal.",
+    replacesAdvice: true,
+  },
+  no_login_in_progress: { text: "No login is in progress: run login_mal first." },
+  client_id_rejected: {
+    text:
+      "MyAnimeList doesn't recognize MAL_CLIENT_ID: check it against your app at " +
+      "https://myanimelist.net/apiconfig. Logging in again won't help until it's fixed; a " +
+      "stored login is kept.",
+    replacesAdvice: true,
+  },
+  oauth_state_mismatch: {
+    text:
+      "This redirect belongs to an earlier login_mal attempt. Open the newest authorize URL " +
+      "login_mal returned, click Allow, and paste the URL that one leads to.",
+  },
 };
 
 /**
@@ -180,18 +199,18 @@ export function toProblem(err: unknown, logger: Logger): Problem {
     // copy may cover it, and then it never reaches here.)
     if (err.code === "unknown") logger.warn(`unknown from upstream: ${err.message}`);
     const status = err.status ? ` (${err.status})` : "";
+    // An attached hint, else one the facts imply: a rejected MAL_CLIENT_ID reads the same from
+    // the token endpoint and the API alike (errors.ts clientIdRejected).
+    const hint = err.hint ?? (clientIdRejected(err) ? "client_id_rejected" : undefined);
     return {
       type: TYPE_BASE + err.code,
       title,
       detail: [
         `${title}${status}.`,
-        // A rejected refresh token is exactly the automatic-refresh setup the advice suggests.
-        err.hint === "refresh_token_rejected" || err.hint === "client_id_rejected"
-          ? undefined
-          : advice,
+        hint && HINTS[hint].replacesAdvice ? undefined : advice,
         err.retryable ? RETRY : undefined,
         err.upstreamReason ? `The upstream said: "${redact(err.upstreamReason)}"` : undefined,
-        err.hint ? HINT_TEXT[err.hint] : undefined,
+        hint ? HINTS[hint].text : undefined,
       ]
         .filter(Boolean)
         .join(" "),

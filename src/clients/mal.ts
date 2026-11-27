@@ -86,7 +86,7 @@ export class MalClient {
     // reads/writes are single user-initiated calls, not bulk enumeration, and MAL publishes
     // no rate limit for this API's OAuth-authenticated endpoints either way. Revisit if that
     // stops holding true.
-    this.#http = malApiHttpClient(config, logger);
+    this.#http = malApiHttpClient(config, logger, { credential: "token" });
     this.#auth = new MalAuthManager(config, logger, store);
   }
 

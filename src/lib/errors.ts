@@ -72,13 +72,19 @@ export interface ApiErrorOptions {
   retryable?: boolean;
   cause?: unknown;
   hint?: ApiErrorHint;
+  /** Which credential the request carried (set by the HttpClient built for it): lets
+   *  result.ts tell "MAL rejected MAL_CLIENT_ID" from any endpoint, not one it was wired to. */
+  credential?: Credential;
 }
+
+export type Credential = "client_id" | "token";
 
 export class ApiError extends Error {
   readonly code: ApiErrorCode;
   readonly status: number | undefined;
   readonly retryable: boolean;
   readonly hint: ApiErrorHint | undefined;
+  readonly credential: Credential | undefined;
   readonly upstreamReason: string | undefined;
   readonly upstreamError: string | undefined;
 
@@ -89,6 +95,7 @@ export class ApiError extends Error {
     this.status = opts.status;
     this.retryable = opts.retryable ?? KIND[opts.code].transient;
     this.hint = opts.hint;
+    this.credential = opts.credential;
     this.upstreamReason = opts.upstreamReason;
     this.upstreamError = opts.upstreamError;
   }
@@ -120,6 +127,33 @@ export function parseUpstream<S extends z.ZodType>(
   }
   note(noted);
   return result.data;
+}
+
+/** Whether MAL rejected the Client ID itself, in any of the ways it says so (all captured live,
+ *  fixtures/mal-live.json): the token endpoint's `invalid_client`, the API's `400 "Invalid client
+ *  id"` (its `error` code is just bad_request, so the message decides), or its `403` without one. */
+export function clientIdRejected(err: ApiError): boolean {
+  if (err.credential !== "client_id") return false;
+  return (
+    err.upstreamError === "invalid_client" ||
+    err.code === "forbidden" ||
+    (err.code === "bad_request" && /invalid client id/i.test(err.upstreamReason ?? ""))
+  );
+}
+
+/** `err` with `hint` attached, every other fact kept (the one place an ApiError is re-made). */
+export function withHint(err: ApiError, hint: ApiErrorHint, message = err.message): ApiError {
+  return new ApiError({
+    code: err.code,
+    message,
+    upstreamReason: err.upstreamReason,
+    upstreamError: err.upstreamError,
+    status: err.status,
+    retryable: err.retryable,
+    credential: err.credential,
+    cause: err,
+    hint,
+  });
 }
 
 /** Whether `err` is the caller cancelling the call (lib/cancel.ts): the outcome, never a failure

@@ -64,6 +64,13 @@
         "message": "The request is missing a required parameter, includes an invalid parameter value, includes a parameter more than once, or is otherwise malformed.",
         "hint": "Check the `refresh_token` parameter"
       }
+    },
+    "official-wrong-client-id": {
+      "status": 400,
+      "body": {
+        "message": "Invalid client id",
+        "error": "bad_request"
+      }
     }
   }
 }

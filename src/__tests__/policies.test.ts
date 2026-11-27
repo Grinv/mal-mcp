@@ -14,6 +14,8 @@ import { callNotes, type CallNotes } from "../lib/notes.ts";
 import { lenientArray } from "../lib/upstream.ts";
 import { toProblem } from "../lib/result.ts";
 import { MalClient } from "../clients/mal.ts";
+import { OfficialReadsClient } from "../clients/officialReads.ts";
+import { withFallback } from "../clients/readFallback.ts";
 import { rawPersonFullSchema } from "../lib/format.ts";
 import { TokenStore, type TokenState } from "../lib/tokenStore.ts";
 import { loadConfig } from "../config.ts";
@@ -143,7 +145,11 @@ for (const [label, reply, dead, hint] of VERDICTS) {
     );
     const stored = (JSON.parse(readFileSync(storePath, "utf8")) as TokenState).refreshToken;
     assert.equal(stored, dead ? "" : "R");
-    assert.equal((err as ApiError).hint, dead ? "refresh_token_rejected" : hint);
+    assert.equal((err as ApiError).hint, dead ? "refresh_token_rejected" : undefined);
+    // An implied hint is what the agent reads (toProblem derives it from the error's facts).
+    if (hint === "client_id_rejected") {
+      assert.match(toProblem(err, silentLogger()).detail, /doesn't recognize MAL_CLIENT_ID/);
+    }
   });
 }
 
@@ -246,4 +252,67 @@ test("logs: the size, kind and cause-chain rows", async (t) => {
 test("logs: a credential escaped inside a JSON string is masked", () => {
   const quoted = String.raw`{"message":"{\"refresh_token\":\"R-secret\"}"}`;
   assert.ok(!redact(quoted).includes("R-secret"));
+});
+
+// Hints come from facts: which credential the request carried plus MAL's reply (recorded). A
+// rejected MAL_CLIENT_ID reads the same from any endpoint, and replaces the "log in" advice.
+test("hints: each row of the policy table", async (t) => {
+  const officialClient = new OfficialReadsClient(
+    loadConfig({ MAL_CLIENT_ID: "cid" }),
+    silentLogger(),
+  );
+  const tenraiDown = async (): Promise<never> => {
+    throw new ApiError({ code: "server_error", status: 503, message: "503" });
+  };
+  const officialShaped = tenraiDown as () => ReturnType<typeof officialClient.animeDetailsOfficial>;
+  const fallbackWith = async (name: string) => {
+    installFetch(t, mockFetch(real(name)));
+    return withFallback(silentLogger(), officialClient, "anime details", officialShaped, () =>
+      officialClient.animeDetailsOfficial(1),
+    ).catch((e: unknown) => e as ApiError);
+  };
+  const hintOf = (err: unknown) => toProblem(err, silentLogger()).detail;
+
+  for (const name of ["official-wrong-client-id", "no-client-id"]) {
+    const err = (await fallbackWith(name)) as ApiError;
+    assert.equal(err.code, "server_error", `${name}: still Tenrai's error`);
+    assert.equal(
+      err.hint,
+      "client_id_rejected",
+      `${name}: the Client ID hint, not fallback_also_failed`,
+    );
+  }
+  const other = (await fallbackWith("anime-not-found")) as ApiError;
+  assert.equal(other.hint, "fallback_also_failed", "the fallback failing any other way");
+
+  const noClientId = await withFallback(
+    silentLogger(),
+    undefined,
+    "x",
+    tenraiDown,
+    tenraiDown,
+  ).catch((e: unknown) => e as ApiError);
+  assert.equal((noClientId as ApiError).hint, "client_id_would_help");
+
+  const atTokenEndpoint = new ApiError({
+    code: "unauthorized",
+    status: 401,
+    message: "x",
+    upstreamError: "invalid_client",
+    credential: "client_id",
+  });
+  assert.match(hintOf(atTokenEndpoint), /doesn't recognize MAL_CLIENT_ID/);
+  assert.doesNotMatch(hintOf(atTokenEndpoint), /Run the login_mal tool/, "replaces the advice");
+
+  const sameTextNoClientId = new ApiError({
+    code: "bad_request",
+    status: 400,
+    message: "x",
+    upstreamReason: "Invalid client id",
+  });
+  assert.doesNotMatch(
+    hintOf(sameTextNoClientId),
+    /MAL_CLIENT_ID/,
+    "no Client ID, no Client ID hint",
+  );
 });

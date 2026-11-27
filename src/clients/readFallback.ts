@@ -6,7 +6,7 @@
 // this fallback tier is defense-in-depth against that, not against any one upstream's specific
 // failure mode.
 import type { z } from "zod";
-import { ApiError, isCancelled, isOutage } from "../lib/errors.ts";
+import { ApiError, clientIdRejected, isCancelled, isOutage, withHint } from "../lib/errors.ts";
 import type { Logger } from "../lib/logger.ts";
 import { note } from "../lib/notes.ts";
 
@@ -94,16 +94,7 @@ export async function withFallback<T>(
     if (!isOutage(err)) throw err;
     if (!fallback?.hasClientId()) {
       // No fallback available for this outage — attach the fact; result.ts owns the sentence.
-      throw new ApiError({
-        code: err.code,
-        status: err.status,
-        retryable: err.retryable,
-        message: err.message,
-        upstreamReason: err.upstreamReason,
-        upstreamError: err.upstreamError,
-        cause: err,
-        hint: "client_id_would_help",
-      });
+      throw withHint(err, "client_id_would_help");
     }
     logger.warn(`Tenrai ${label} failed (${err.code}); falling back to the official MAL API`);
     try {
@@ -126,18 +117,13 @@ export async function withFallback<T>(
           `rethrowing the original Tenrai ${err.code}`,
         fallbackErr,
       );
-      throw new ApiError({
-        code: err.code,
-        status: err.status,
-        retryable: err.retryable,
-        // The code stays the caller's contract; the hint tells the agent not to read the silence
-        // as "the official API was fine".
-        message: `${err.message} (the official MAL API fallback also failed)`,
-        upstreamReason: err.upstreamReason,
-        upstreamError: err.upstreamError,
-        cause: err,
-        hint: "fallback_also_failed",
-      });
+      // The code stays the caller's contract; the hint tells the agent why the fallback didn't
+      // answer: a rejected MAL_CLIENT_ID (fixable), or just that it failed too.
+      throw withHint(
+        err,
+        clientIdRejected(fallbackErr) ? "client_id_rejected" : "fallback_also_failed",
+        `${err.message} (the official MAL API fallback also failed)`,
+      );
     }
   }
 }
