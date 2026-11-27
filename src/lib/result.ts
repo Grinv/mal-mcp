@@ -157,7 +157,8 @@ const HINT_TEXT: Record<ApiErrorHint, string> = {
   no_login_in_progress: "No login is in progress: run login_mal first.",
   client_id_rejected:
     "MyAnimeList doesn't recognize MAL_CLIENT_ID: check it against your app at " +
-    "https://myanimelist.net/apiconfig. The stored login is kept and works again once it's fixed.",
+    "https://myanimelist.net/apiconfig. Logging in again won't help until it's fixed; a stored " +
+    "login is kept.",
   oauth_state_mismatch:
     "This redirect belongs to an earlier login_mal attempt. Open the newest authorize URL " +
     "login_mal returned, click Allow, and paste the URL that one leads to.",

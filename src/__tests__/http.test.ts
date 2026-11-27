@@ -405,3 +405,16 @@ test("a non-GET from an already-cancelled call is not sent", async (t) => {
   );
   assert.equal(mock.calls.length, 0);
 });
+
+// Checked per attempt, not once: a cancel during the retry backoff stops the next PATCH too.
+test("a non-GET retry is not sent after its call was cancelled during the backoff", async (t) => {
+  const mock = mockFetch(() => jsonResponse({}, { status: 503 }));
+  installFetch(t, mock);
+  const call = new AbortController();
+  const p = callSignal.run(call.signal, () =>
+    client({ retries: 2 }).requestJson("x", { method: "PATCH", schema: z.unknown() }),
+  );
+  setTimeout(() => call.abort(), 20); // during the ~500ms backoff after the first 503
+  await assert.rejects(p, (err: unknown) => err instanceof ApiError && err.code === "cancelled");
+  assert.equal(mock.calls.length, 1, "the retry was not sent");
+});

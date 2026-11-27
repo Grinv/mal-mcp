@@ -309,15 +309,15 @@ fallback, stale and replay rows are tested in readFallback and cache tests)
 **Cancellation** (lib/cancel.ts; cancel tests in http, cache, rateLimit,
 singleflight and mal test files)
 
-| Case                                                          | Outcome                                                                      |
-| ------------------------------------------------------------- | ---------------------------------------------------------------------------- |
-| a GET in flight, in the rate-limit queue, or in retry backoff | stopped; a queued turn is given up unused                                    |
-| a non-GET (token exchange/refresh, list update)               | never abandoned on a cancel; a timeout still ends it (token requests ≥ 60 s) |
-| a cached read others wait on too                              | aborted only when its last waiter cancels                                    |
-| a token refresh others may wait on                            | never aborted; a cancelled waiter stops waiting                              |
-| a caller already cancelled before a refresh                   | starts no refresh                                                            |
-| a non-GET whose call was cancelled before it was sent         | not sent (it would change the user's data for nobody)                        |
-| `cancelled` itself                                            | never retried, never covered by the fallback or a cached copy                |
+| Case                                                                                 | Outcome                                                                      |
+| ------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------- |
+| a GET in flight, in the rate-limit queue, or in retry backoff                        | stopped; a queued turn is given up unused                                    |
+| a non-GET (token exchange/refresh, list update)                                      | never abandoned on a cancel; a timeout still ends it (token requests ≥ 60 s) |
+| a cached read others wait on too                                                     | aborted only when its last waiter cancels                                    |
+| a token refresh others may wait on                                                   | never aborted; a cancelled waiter stops waiting                              |
+| a caller already cancelled before a refresh                                          | starts no refresh                                                            |
+| a non-GET whose call was cancelled before an attempt was sent (the first or a retry) | that attempt is not sent (it would change the user's data for nobody)        |
+| `cancelled` itself                                                                   | never retried, never covered by the fallback or a cached copy                |
 
 **Refresh token verdict** (malAuth.ts `isDeadRefreshToken`; the last row is
 mal.test.ts's "keeps the new login")
@@ -333,14 +333,14 @@ mal.test.ts's "keeps the new login")
 
 **Logs** (stderr; the logger redacts)
 
-| Case                           | Outcome                                                                                           |
-| ------------------------------ | ------------------------------------------------------------------------------------------------- |
-| invalid JSON                   | path, size and "HTML" or not — never the text                                                     |
-| an error body                  | at most 500 chars, through `redact()`, which masks a credential even cut before its closing quote |
-| `bad_response`                 | logged where it happens (HttpClient), once — so also when covered                                 |
-| `unknown` status               | logged by `toProblem()`                                                                           |
-| anything else thrown (our bug) | `internal`, logged with stack and cause chain                                                     |
-| malformed elements dropped     | count and path, shown or not                                                                      |
+| Case                           | Outcome                                                                                                                            |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| invalid JSON                   | path, size and "HTML" or not — never the text                                                                                      |
+| an error body                  | at most 500 chars, through `redact()`, which masks a credential even cut before its closing quote, or escaped inside a JSON string |
+| `bad_response`                 | logged where it happens (HttpClient), once — so also when covered                                                                  |
+| `unknown` status               | logged by `toProblem()`                                                                                                            |
+| anything else thrown (our bug) | `internal`, logged with stack and cause chain                                                                                      |
+| malformed elements dropped     | count and path, shown or not                                                                                                       |
 
 ## Reading a reported stack
 

@@ -94,7 +94,7 @@ const recorded = (
 ).responses;
 const real = (name: string) => () =>
   jsonResponse(recorded[name]!.body, { status: recorded[name]!.status });
-const VERDICTS: [label: string, reply: () => Response, dead: boolean][] = [
+const VERDICTS: [label: string, reply: () => Response, dead: boolean, hint?: string][] = [
   [
     "invalid_grant (RFC 6749)",
     () => jsonResponse({ error: "invalid_grant" }, { status: 400 }),
@@ -102,7 +102,12 @@ const VERDICTS: [label: string, reply: () => Response, dead: boolean][] = [
   ],
   ["401 invalid_request (MAL's real reply)", real("token-refresh-garbage"), true],
   ["400 invalid_request (a malformed request, real)", real("token-refresh-malformed"), false],
-  ["401 invalid_client (a wrong MAL_CLIENT_ID, real)", real("token-refresh-wrong-client"), false],
+  [
+    "401 invalid_client (a wrong MAL_CLIENT_ID, real)",
+    real("token-refresh-wrong-client"),
+    false,
+    "client_id_rejected",
+  ],
   ["5xx", () => jsonResponse({ error: "boom" }, { status: 503 }), false],
   [
     "network",
@@ -113,7 +118,7 @@ const VERDICTS: [label: string, reply: () => Response, dead: boolean][] = [
   ],
   ["bad_response (a 200 that isn't a token)", () => new Response("<html>", { status: 200 }), false],
 ];
-for (const [label, reply, dead] of VERDICTS) {
+for (const [label, reply, dead, hint] of VERDICTS) {
   test(`refresh token verdict: ${label} -> ${dead ? "dead" : "kept"}`, async (t) => {
     const storePath = join(tmpdir(), `mal-mcp-policy-${randomUUID()}.json`);
     t.after(() => rmSync(storePath, { force: true }));
@@ -138,10 +143,7 @@ for (const [label, reply, dead] of VERDICTS) {
     );
     const stored = (JSON.parse(readFileSync(storePath, "utf8")) as TokenState).refreshToken;
     assert.equal(stored, dead ? "" : "R");
-    assert.equal(err instanceof ApiError && err.hint === "refresh_token_rejected", dead);
-    if (label.includes("invalid_client")) {
-      assert.equal((err as ApiError).hint, "client_id_rejected", "told to fix MAL_CLIENT_ID");
-    }
+    assert.equal((err as ApiError).hint, dead ? "refresh_token_rejected" : hint);
   });
 }
 
@@ -239,4 +241,9 @@ test("logs: the size, kind and cause-chain rows", async (t) => {
     chained.lines.some((l) => l.includes("inner cause")),
     "a bug: its cause chain logged",
   );
+});
+
+test("logs: a credential escaped inside a JSON string is masked", () => {
+  const quoted = String.raw`{"message":"{\"refresh_token\":\"R-secret\"}"}`;
+  assert.ok(!redact(quoted).includes("R-secret"));
 });

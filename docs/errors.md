@@ -67,10 +67,12 @@ so on every hit, not just the first.
 ## unauthorized
 
 MyAnimeList rejected the authorization: the access token is missing, expired or
-revoked. When the
-stored refresh token itself was refused, `detail` says so: only `login_mal`
-helps then. Otherwise run `login_mal`, or set `MAL_CLIENT_ID` +
-`MAL_REFRESH_TOKEN`. See [auth.md](auth.md).
+revoked. When the stored refresh token itself was refused, `detail` says so:
+only `login_mal` helps then. When MyAnimeList doesn't recognize
+`MAL_CLIENT_ID` itself, `detail` says that instead: fix the Client ID —
+logging in again would fail the same way, and a stored login is kept.
+Otherwise run `login_mal`, or set `MAL_CLIENT_ID` + `MAL_REFRESH_TOKEN`. See
+[auth.md](auth.md).
 
 ## forbidden
 
@@ -112,7 +114,8 @@ still waiting on (a cached read in flight) only once the last of them cancels
 abandons a request that changes state (a token refresh, a login exchange, a
 list update): aborting one could lose state the server already committed (MAL
 rotates the refresh token on every refresh). A timeout still ends any request,
-so token requests wait 60 s rather than the usual `HTTP_TIMEOUT_MS`.
+so token requests wait 60 s rather than the usual `HTTP_TIMEOUT_MS`. A state-changing request whose call was cancelled before it was sent
+(including a retry) isn't sent at all.
 
 ## bad_request
 

@@ -81,17 +81,20 @@ export class HttpClient {
     // token on every refresh, so an aborted token request would spend the old token and drop
     // the new one, logging the user out. A cancel never abandons those (a timeout still ends them).
     const isGet = (options.method ?? "GET") === "GET";
-    // A non-GET is never abandoned once sent — but one whose call was cancelled before it went
-    // out isn't sent at all: it would change the user's data for a call nobody waits on.
-    if (!isGet && callSignal.getStore()?.aborted) throw cancelledError();
-    const signal = options.signal ?? (isGet ? callSignal.getStore() : undefined);
+    // Two signals. The call's cuts every wait (the rate-limit queue, retry backoff) and stops a
+    // new attempt from going out — for any method: a non-GET whose call was cancelled before an
+    // attempt was sent isn't sent (it would change the user's data for nobody). Only a GET's own
+    // in-flight attempt is abandoned with it; a sent non-GET always gets its answer.
+    const call = options.signal ?? callSignal.getStore();
+    const signal = isGet ? call : undefined;
     options = { ...options, signal };
     const retries = options.retries ?? this.#opts.retries ?? 2;
     const timeoutMs = options.timeoutMs ?? this.#opts.timeoutMs ?? 15000;
 
     let attempt = 0;
     for (;;) {
-      if (this.#opts.beforeRequest) await raceAbort(this.#opts.beforeRequest(signal), signal);
+      if (this.#opts.beforeRequest) await raceAbort(this.#opts.beforeRequest(call), call);
+      if (call?.aborted) throw cancelledError(); // checked per attempt: each one sends
       try {
         return await this.#once(url, options, timeoutMs);
       } catch (err) {
@@ -101,7 +104,7 @@ export class HttpClient {
         this.#opts.logger.debug(
           `retrying ${url} after ${backoff}ms (attempt ${attempt + 1}/${retries}, ${apiErr.code})`,
         );
-        await raceAbort(delay(backoff, signal), signal);
+        await raceAbort(delay(backoff, call), call);
         attempt += 1;
       }
     }
