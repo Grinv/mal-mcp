@@ -11,7 +11,7 @@
 import { z } from "zod";
 import { HttpClient } from "../lib/http.ts";
 import { ApiError } from "../lib/errors.ts";
-import { lenientArray, opt } from "../lib/upstream.ts";
+import { responseList, opt } from "../lib/upstream.ts";
 import { malApiHttpClient, withThrottle } from "./httpClients.ts";
 import {
   summarizeOfficialAnime,
@@ -112,7 +112,7 @@ function pickMangaRankingType(p: RankingParams): string {
 // malformed node is left out (lib/upstream.ts).
 function pageOf<T extends z.ZodType>(node: T) {
   return z.looseObject({
-    data: lenientArray(z.looseObject({ node }), { floor: true }),
+    data: responseList(z.looseObject({ node })),
     paging: opt(z.looseObject({ next: opt(z.string()) })),
   });
 }
@@ -126,7 +126,7 @@ const MANGA_PAGE = pageOf(officialMangaNodeSchema);
 // no recommendations comes back `recommendations: []` (checked live) — so a 200 without it is
 // a response we can't read (bad_response), not "no recommendations" or "no statistics".
 const RECOMMENDATIONS = z.looseObject({
-  recommendations: lenientArray(officialRecommendationEdgeSchema, { floor: true }),
+  recommendations: responseList(officialRecommendationEdgeSchema),
 });
 const STATISTICS = z.looseObject({ statistics: officialAnimeStatisticsSchema });
 

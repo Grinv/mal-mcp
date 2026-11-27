@@ -395,6 +395,7 @@ for (const mode of [false, true]) {
 const EDGE_NUMBERS = [-1, 0, 1.5, 1e12];
 const EDGE_STRINGS = ["", "not a url or date"];
 let edgeCalls = 0;
+let floorCalls = 0;
 {
   nullMode = false;
   const config = loadConfig({
@@ -437,6 +438,33 @@ let edgeCalls = 0;
       }
     }
   }
+  // Floor: a response whose own `data` list has elements, none usable, has nothing to answer with
+  // and must be bad_response (lib/upstream.ts responseList) — never an empty answer. Catches an
+  // envelope built with the nested lenientArray instead.
+  for (const tool of (await client.listTools()).tools) {
+    if (NOT_TENRAI.test(tool.name)) continue;
+    const required = (tool.inputSchema as { required?: string[] }).required ?? [];
+    const args = { ...(required.includes("id") ? { id: 1 } : {}), ...ARGS[tool.name] };
+    override = undefined;
+    fetched.clear();
+    await client.callTool({ name: tool.name, arguments: args });
+    for (const route of [...fetched]) {
+      const schema = spec.paths[route]!.get.responses["200"]!.content["application/json"]!.schema;
+      const data = (sample(schema, "") as { data?: unknown }).data;
+      if (!Array.isArray(data) || data.length === 0) continue;
+      override = { route, path: ["data"], value: data.map(() => 42) };
+      floorCalls += 1;
+      const r = await client.callTool({ name: tool.name, arguments: args });
+      const problem = (r._meta as Record<string, { type?: string }> | undefined)?.[
+        "io.github.Grinv.mal-mcp/problem"
+      ];
+      if (!problem?.type?.endsWith("#bad_response")) {
+        failures.push(
+          `${tool.name}: ${route} with every data element malformed gave ${problem?.type ?? "an answer"}, not bad_response`,
+        );
+      }
+    }
+  }
   override = undefined;
   await client.close();
   await server.close();
@@ -451,7 +479,7 @@ if (notes.length) {
   for (const n of [...new Set(notes)].sort()) console.log(`  ${n}`);
 }
 console.log(
-  `\nBehavioural pass: ${nullFields} nullable fields exercised; ${edgeCalls} edge-value calls.`,
+  `\nBehavioural pass: ${nullFields} nullable fields exercised; ${edgeCalls} edge-value calls; ${floorCalls} floor calls.`,
 );
 if (failures.length) {
   console.error(`\n${failures.length} problem(s):`);

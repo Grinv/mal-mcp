@@ -30,7 +30,7 @@ src/
                   # result, format(+formatOfficial for the fallback's response shaping):
                   # each holds the raw*/official* INPUT schemas its client reads responses
                   # through (HttpClient.getJson's `schema`) and the typed shapers built
-                  # on their z.output; upstream.ts (opt/lenientArray/lenientDate: every
+                  # on their z.output; upstream.ts (opt/lenientArray/responseList/lenientDate: every
                   # leniency toward upstream data, stated once);
                   # format.schemas.ts: the OUTPUT schemas — each tool's outputSchema, and
                   # (as z.input) the type its shaper builds, PLUS clients/mal.ts's
@@ -282,16 +282,16 @@ RFC alone: MAL's dead-refresh-token code is not the RFC's.
 **Unreadable response — `bad_response`** (an outage: retried? no; fallback and
 stale copy: yes)
 
-| Case                                                                    | Outcome                                                             |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------------- |
-| body is not JSON                                                        | `bad_response`                                                      |
-| a field the upstream always sends is absent (`data`, a `fields=` field) | `bad_response` — never "empty" (`opt()` only for real omissions)    |
-| a list with elements, none usable (one element included)                | `bad_response` (`lenientArray`'s `floor`, on a response's own list) |
-| an empty list `[]`                                                      | a valid empty answer                                                |
-| some elements malformed                                                 | kept ones answered; drops per "Notices"                             |
-| a nested list with every element malformed                              | its entry kept without it, drops noted (no `floor` there)           |
-| a value the input schema rejects (Tenrai changed a type, `-1` count)    | `bad_response` — never `internal` (check:spec's edge pass)          |
-| our shaper/schema out of step                                           | a compile error; at runtime `internal` (spec.test.ts)               |
+| Case                                                                    | Outcome                                                                             |
+| ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| body is not JSON                                                        | `bad_response`                                                                      |
+| a field the upstream always sends is absent (`data`, a `fields=` field) | `bad_response` — never "empty" (`opt()` only for real omissions)                    |
+| a list with elements, none usable (one element included)                | `bad_response` (`responseList`, every response's own list; check:spec's floor pass) |
+| an empty list `[]`                                                      | a valid empty answer                                                                |
+| some elements malformed                                                 | kept ones answered; drops per "Notices"                                             |
+| a nested list with every element malformed                              | its entry kept without it, drops noted (`lenientArray`, no floor)                   |
+| a value the input schema rejects (Tenrai changed a type, `-1` count)    | `bad_response` — never `internal` (check:spec's edge pass)                          |
+| our shaper/schema out of step                                           | a compile error; at runtime `internal` (spec.test.ts)                               |
 
 **Notices — what the agent is told** (`notice` + `_meta`; lib/notes.ts; the
 fallback, stale and replay rows are tested in readFallback and cache tests)

@@ -23,26 +23,36 @@ export function opt<T extends z.ZodType>(schema: T) {
 }
 
 interface LenientOptions {
-  /** A response's own list (`data`): if no element is usable, the response has nothing to answer
-   *  with — fail it (bad_response, so the fallback or a cached copy can
-   *  cover it) instead of answering an empty list. Not for nested lists, where one bad genre
-   *  must not cost its entry. */
-  floor?: boolean;
   /** How many kept elements the shaper shows (it cuts the rest): a drop past that point loses
    *  the agent nothing, so it isn't noted for the agent (only logged). The output is not cut
    *  here. */
   shown?: number;
 }
 
-/** An array whose invalid elements are left out instead of failing the whole response; a drop
- *  that the shaper would have shown is noted on the call (lib/notes.ts), so the agent learns the
- *  result is incomplete — and only then: notes are scoped to what the agent sees. Each element
- *  parses in its own notes record, kept only with the element: a dropped element counts once,
- *  not again for every bad entry nested inside it. (Typed by its element's input and output,
- *  which z.array(z.unknown()) alone would erase for check-spec and the shapers.) */
-export function lenientArray<T extends z.ZodType>(
+/** An array whose invalid elements are left out instead of failing the whole response — for a
+ *  list nested in an entry (genres, credits, voice actors). A drop that the shaper would have
+ *  shown is noted on the call (lib/notes.ts), so the agent learns the result is incomplete; one
+ *  it would have cut is only logged. Each element parses in its own notes record, kept only with
+ *  the element: a dropped element counts once, not again for every bad entry nested inside it. */
+export function lenientArray<T extends z.ZodType>(item: T, options: LenientOptions = {}) {
+  return lenient(item, false, options);
+}
+
+/** A response's own list (`data`, the official API's `recommendations`): like lenientArray, but
+ *  if it has elements and none is usable the response has nothing to answer with — it fails
+ *  (bad_response, so the fallback or a cached copy can answer) instead of reading as an empty
+ *  answer. Every response envelope builds its list with this; check:spec's floor pass breaks every
+ *  element of each Tenrai list and fails if one comes back as anything but bad_response. */
+export function responseList<T extends z.ZodType>(item: T, options: LenientOptions = {}) {
+  return lenient(item, true, options);
+}
+
+// (Typed by its element's input and output, which z.array(z.unknown()) alone would erase for
+// check-spec and the shapers.)
+function lenient<T extends z.ZodType>(
   item: T,
-  { floor = false, shown = Infinity }: LenientOptions = {},
+  floor: boolean,
+  { shown = Infinity }: LenientOptions,
 ) {
   return z.array(z.unknown()).transform((items, ctx) => {
     const kept: z.output<T>[] = [];
@@ -60,14 +70,13 @@ export function lenientArray<T extends z.ZodType>(
       kept.push(result.data);
       note(visible ? own : { unshownDrops: (own.dropped ?? 0) + (own.unshownDrops ?? 0) });
     }
-    // Elements, none usable: the response has nothing to answer with, so it is unreadable — the
-    // fallback or a cached copy may answer instead of an empty result (a lone element included).
     if (floor && items.length > 0 && kept.length === 0) {
       ctx.addIssue({ code: "custom", message: `all ${items.length} elements are malformed` });
       return z.NEVER;
     }
-    if (dropped || unshownDrops)
+    if (dropped || unshownDrops) {
       note({ dropped: dropped || undefined, unshownDrops: unshownDrops || undefined });
+    }
     return kept;
   }) as unknown as z.ZodType<z.output<T>[], z.input<T>[]>;
 }

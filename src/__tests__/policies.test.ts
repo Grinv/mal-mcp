@@ -11,7 +11,7 @@ import { z } from "zod";
 import { ApiError, parseUpstream, redact } from "../lib/errors.ts";
 import { HttpClient } from "../lib/http.ts";
 import { callNotes, type CallNotes } from "../lib/notes.ts";
-import { lenientArray } from "../lib/upstream.ts";
+import { lenientArray, responseList } from "../lib/upstream.ts";
 import { toProblem } from "../lib/result.ts";
 import { MalClient } from "../clients/mal.ts";
 import { OfficialReadsClient } from "../clients/officialReads.ts";
@@ -25,7 +25,7 @@ const entry = z.looseObject({
   mal_id: z.int().positive(),
   genres: lenientArray(z.looseObject({ name: z.string() })).optional(),
 });
-const list = z.looseObject({ data: lenientArray(entry, { floor: true }) });
+const list = z.looseObject({ data: responseList(entry) });
 const isBadResponse = (err: unknown) => err instanceof ApiError && err.code === "bad_response";
 function parsed(body: unknown): { out?: unknown; err?: unknown; notes: CallNotes } {
   const notes: CallNotes = {};

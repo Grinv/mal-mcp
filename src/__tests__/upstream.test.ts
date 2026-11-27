@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { z } from "zod";
-import { lenientArray, lenientDate, opt } from "../lib/upstream.ts";
+import { lenientArray, responseList, lenientDate, opt } from "../lib/upstream.ts";
 import { parseUpstream, ApiError } from "../lib/errors.ts";
 import { callNotes, type CallNotes } from "../lib/notes.ts";
 
@@ -70,8 +70,8 @@ test("lenientArray counts a dropped element once, not its nested drops", () => {
 // Every element malformed is systematic drift, not a few bad entries: with `floor` the response
 // fails (bad_response at the boundary, so the fallback or a cached copy can cover it) instead of
 // reading as an empty list. An honestly empty list still parses.
-test("lenientArray with floor fails when every element is malformed, not when the list is empty", () => {
-  const list = z.looseObject({ data: lenientArray(item, { floor: true }) });
+test("responseList fails when every element is malformed, not when the list is empty", () => {
+  const list = z.looseObject({ data: responseList(item) });
   assert.throws(
     () => parseUpstream(list, { data: [{ mal_id: "1" }, { mal_id: "2" }] }, "anime"),
     (err: unknown) => err instanceof ApiError && err.code === "bad_response",
@@ -97,8 +97,8 @@ test("lenientArray notes only drops the shaper would have shown", () => {
 
 // No usable element means nothing to answer with, a lone element included: bad_response, so the
 // fallback or a cached copy can answer instead of "empty, 1 entry left out".
-test("lenientArray floor fails a list whose only element is malformed", () => {
-  const list = z.looseObject({ data: lenientArray(item, { floor: true }) });
+test("responseList fails a list whose only element is malformed", () => {
+  const list = z.looseObject({ data: responseList(item) });
   assert.throws(
     () => parseUpstream(list, { data: [{ mal_id: "1" }] }, "anime"),
     (err: unknown) => err instanceof ApiError && err.code === "bad_response",

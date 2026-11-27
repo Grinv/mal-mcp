@@ -16,7 +16,7 @@ import {
   type myListSchema,
   type myListItemSchema,
 } from "../lib/format.schemas.ts";
-import { lenientArray, opt } from "../lib/upstream.ts";
+import { responseList, opt } from "../lib/upstream.ts";
 import type { AnimeListStatus, MangaListStatus, AnimeListSort, MangaListSort } from "./malEnums.ts";
 
 // Request the full list_status the update tools can WRITE, so reads round-trip
@@ -238,7 +238,7 @@ const MalListNodeSchema = z.looseObject({
 const MalListResponseSchema = z.looseObject({
   // Required: MAL always sends `data` (an empty list is `[]`), so a 200 without it — an error
   // envelope, a proxy's JSON page — is bad_response, not an empty list.
-  data: lenientArray(MalListNodeSchema, { floor: true }),
+  data: responseList(MalListNodeSchema),
   paging: z.object({ next: z.string().optional(), previous: z.string().optional() }).optional(),
 });
 

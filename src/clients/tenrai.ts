@@ -5,7 +5,7 @@ import { z } from "zod";
 import { HttpClient } from "../lib/http.ts";
 import type { RateRule } from "../lib/rateLimit.ts";
 import { TtlCache } from "../lib/cache.ts";
-import { lenientArray, opt } from "../lib/upstream.ts";
+import { responseList, opt } from "../lib/upstream.ts";
 import { withThrottle } from "./httpClients.ts";
 import { withFallback, currentSeason, nextSeason, type ReadFallback } from "./readFallback.ts";
 import {
@@ -88,7 +88,7 @@ type Query = Record<string, string | number | boolean | undefined>;
 // (lib/upstream.ts), not the whole page.
 function listOf<T extends z.ZodType>(item: T, shown?: number) {
   return z.looseObject({
-    data: lenientArray(item, { floor: true, shown }),
+    data: responseList(item, { shown }),
     pagination: opt(rawPaginationSchema),
   });
 }
@@ -101,24 +101,24 @@ const ANIME_LIST = listOf(rawAnimeSchema);
 const MANGA_LIST = listOf(rawMangaSchema);
 const ANIME_FULL = itemOf(rawAnimeFullSchema);
 const MANGA_FULL = itemOf(rawMangaFullSchema);
-const CHARACTERS = itemOf(lenientArray(rawCharacterSchema, { floor: true }));
+const CHARACTERS = itemOf(responseList(rawCharacterSchema));
 const RECOMMENDATIONS = itemOf(
-  lenientArray(rawRecommendationSchema, { floor: true, shown: RECOMMENDATION_CAP }),
+  responseList(rawRecommendationSchema, { shown: RECOMMENDATION_CAP }),
 );
 const RECENT_RECOMMENDATIONS = listOf(rawRecentRecommendationSchema);
 const EPISODES = listOf(rawEpisodeSchema);
 const VIDEOS = itemOf(rawAnimeVideosSchema);
-const GENRES = itemOf(lenientArray(rawGenreSchema, { floor: true }));
+const GENRES = itemOf(responseList(rawGenreSchema));
 const CHARACTER_LIST = listOf(rawCharacterEntitySchema);
 const CHARACTER_FULL = itemOf(rawCharacterFullSchema);
 const PERSON_LIST = listOf(rawPersonEntitySchema);
 const PERSON_FULL = itemOf(rawPersonFullSchema);
-const STAFF = itemOf(lenientArray(rawStaffSchema, { floor: true }));
+const STAFF = itemOf(responseList(rawStaffSchema));
 const STATISTICS = itemOf(rawStatisticsSchema);
 const PRODUCER_LIST = listOf(rawProducerSchema);
 const PRODUCER_FULL = itemOf(rawProducerFullSchema);
 const MAGAZINE_LIST = listOf(rawMagazineSchema);
-const SEASONS = itemOf(lenientArray(rawSeasonEntrySchema, { floor: true }));
+const SEASONS = itemOf(responseList(rawSeasonEntrySchema));
 const NEWS_LIST = listOf(rawNewsItemSchema);
 const STACK_LIST = listOf(rawStackSchema);
 const STACK_FULL = itemOf(rawStackFullSchema);
