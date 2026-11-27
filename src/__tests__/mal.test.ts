@@ -1135,3 +1135,89 @@ test("cancelling a call mid-refresh still completes the refresh and stores the n
     rmSync(storePath, { force: true });
   }
 });
+
+// Real MAL responses (fixtures/mal-live.json, captured live with dummy credentials), so these
+// tests check our classification against what MAL actually sends — the RFC-shaped mocks above
+// once passed while real MAL's `401 invalid_request` for a dead refresh token went unhandled.
+describe("recorded MAL responses", () => {
+  const recorded = (
+    JSON.parse(readFileSync(join(import.meta.dirname, "fixtures", "mal-live.json"), "utf8")) as {
+      responses: Record<string, { status: number; body: unknown }>;
+    }
+  ).responses;
+  const reply = (name: string) =>
+    jsonResponse(recorded[name]!.body, { status: recorded[name]!.status });
+
+  async function refreshWith(t: TestContext, tokenReply: string) {
+    const storePath = tempStorePath(`recorded-${tokenReply}`);
+    rmSync(storePath, { force: true });
+    const store = new TokenStore(storePath, silentLogger());
+    store.save({ accessToken: "old", refreshToken: "R", expiresAt: 0 });
+    installFetch(
+      t,
+      mockFetch((url) =>
+        url.includes("/oauth2/token") ? reply(tokenReply) : reply("me-bad-bearer"),
+      ),
+    );
+    t.after(() => rmSync(storePath, { force: true }));
+    const client = new MalClient(
+      loadConfig({ MAL_CLIENT_ID: "cid", MAL_ACCESS_TOKEN: "old", MAL_REFRESH_TOKEN: "R" }),
+      silentLogger(),
+      store,
+    );
+    const err = await client.getMyUserInfo().then(
+      () => undefined,
+      (e: unknown) => e,
+    );
+    return {
+      err,
+      stored: (JSON.parse(readFileSync(storePath, "utf8")) as TokenState).refreshToken,
+    };
+  }
+
+  test("a dead refresh token (MAL's real 401 invalid_request) is cleared with the login_mal hint", async (t) => {
+    const { err, stored } = await refreshWith(t, "token-refresh-garbage");
+    assert.ok(err instanceof ApiError && err.code === "unauthorized");
+    assert.equal(err.hint, "refresh_token_rejected");
+    assert.equal(stored, "");
+  });
+
+  test("a wrong Client ID (MAL's real 401 invalid_client) keeps the refresh token", async (t) => {
+    const { err, stored } = await refreshWith(t, "token-refresh-wrong-client");
+    assert.ok(err instanceof ApiError && err.hint !== "refresh_token_rejected");
+    assert.equal(stored, "R");
+  });
+
+  test("a rejected access token (MAL's real 401 invalid_token) is unauthorized", async (t) => {
+    installFetch(
+      t,
+      mockFetch(() => reply("list-bad-bearer")),
+    );
+    const client = new MalClient(loadConfig({ MAL_ACCESS_TOKEN: "garbage" }), silentLogger());
+    await assert.rejects(
+      () => client.getMyAnimeList({}),
+      (err: unknown) => err instanceof ApiError && err.code === "unauthorized",
+    );
+  });
+
+  test("a rejected login code (MAL's real 400 invalid_request) is bad_request, not internal", async (t) => {
+    const port = await occupyPort(t);
+    installFetch(
+      t,
+      mockFetch(() => reply("token-code-garbage")),
+    );
+    const client = new MalClient(
+      loadConfig({ MAL_CLIENT_ID: "cid", MAL_OAUTH_PORT: String(port) }),
+      silentLogger(),
+    );
+    const { authorizeUrl } = await client.startLogin({ open: () => {} });
+    const state = new URL(authorizeUrl).searchParams.get("state")!;
+    await assert.rejects(
+      () => client.submitRedirect(`http://localhost:${port}/callback?code=bad&state=${state}`),
+      (err: unknown) =>
+        err instanceof ApiError &&
+        err.code === "bad_request" &&
+        /malformed/.test(err.upstreamReason ?? ""),
+    );
+  });
+});

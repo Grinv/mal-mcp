@@ -1,0 +1,61 @@
+{
+  "_note": "Real MyAnimeList responses, captured 2026-11-27 with dummy credentials (garbage tokens/codes; no real token or Client ID appears). Re-capture when MAL changes; see mal-recorded.test.ts.",
+  "responses": {
+    "token-refresh-garbage": {
+      "status": 401,
+      "body": {
+        "error": "invalid_request",
+        "message": "The refresh token is invalid.",
+        "hint": "Cannot decrypt the refresh token"
+      }
+    },
+    "token-refresh-wrong-client": {
+      "status": 401,
+      "body": {
+        "error": "invalid_client",
+        "message": "Client authentication failed"
+      }
+    },
+    "token-code-garbage": {
+      "status": 400,
+      "body": {
+        "error": "invalid_request",
+        "message": "The request is missing a required parameter, includes an invalid parameter value, includes a parameter more than once, or is otherwise malformed.",
+        "hint": "Cannot decrypt the authorization code"
+      }
+    },
+    "me-bad-bearer": {
+      "status": 401,
+      "body": {
+        "error": "invalid_token"
+      }
+    },
+    "list-bad-bearer": {
+      "status": 401,
+      "body": {
+        "error": "invalid_token"
+      }
+    },
+    "anime-not-found": {
+      "status": 404,
+      "body": {
+        "message": "",
+        "error": "not_found"
+      }
+    },
+    "search-too-short": {
+      "status": 400,
+      "body": {
+        "message": "invalid q",
+        "error": "bad_request"
+      }
+    },
+    "no-client-id": {
+      "status": 403,
+      "body": {
+        "message": "",
+        "error": "forbidden"
+      }
+    }
+  }
+}

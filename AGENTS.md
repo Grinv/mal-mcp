@@ -199,7 +199,11 @@ npm run check:spec     # Tenrai shapers vs notes/tenrai-openapi-spec.json (run a
     (`invalid_client` is a wrong `MAL_CLIENT_ID`), and not "not retryable"
     (`bad_response` isn't either). Before discarding state on such a verdict,
     check it is still the state the verdict was about: a login that finished
-    meanwhile replaced it.
+    meanwhile replaced it. Test such handling on what MAL really sends:
+    `src/__tests__/fixtures/mal-live.json` holds responses captured live with
+    dummy credentials (re-capture it when MAL changes; `RUN_LIVE=1` runs the
+    live refresh-rejection check in `contract-mal.test.ts`), not on mocks
+    shaped after a spec.
   - Anything noted while parsing is scoped to what it describes: a dropped
     list element's nested drops don't count (`lenientArray` parses each
     element in its own notes record).

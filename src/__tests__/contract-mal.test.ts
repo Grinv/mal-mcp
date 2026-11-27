@@ -7,7 +7,12 @@
 //   RUN_LIVE=1 npm test   (reads .env via --env-file, see scripts/run-tests.ts)
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { MalClient } from "../clients/mal.ts";
+import { ApiError } from "../lib/errors.ts";
 import { loadConfig } from "../config.ts";
 import { silentLogger } from "./helpers.ts";
 
@@ -67,5 +72,37 @@ test(
     } finally {
       await client.deleteMyAnimeListItem(TEST_ANIME_ID);
     }
+  },
+);
+
+// MAL's verdict on a dead refresh token, live: the code it sends decides whether we clear the
+// token (it once differed from the RFC's, and RFC-shaped mocks hid that). Needs only a Client ID;
+// the refresh token is garbage and the token store a throwaway file, so no real login is touched.
+test(
+  "live: MAL's answer to a dead refresh token is recognized as one",
+  {
+    skip:
+      process.env.RUN_LIVE && process.env.MAL_CLIENT_ID
+        ? false
+        : "set RUN_LIVE=1 and MAL_CLIENT_ID to run the live refresh-rejection check",
+  },
+  async (t) => {
+    const storePath = join(tmpdir(), `mal-mcp-live-dead-refresh-${randomUUID()}.json`);
+    t.after(() => rmSync(storePath, { force: true }));
+    const dead = new MalClient(
+      loadConfig({
+        MAL_CLIENT_ID: process.env.MAL_CLIENT_ID,
+        MAL_REFRESH_TOKEN: "def50200-not-a-real-refresh-token",
+        MAL_TOKEN_STORE: storePath,
+      }),
+      silentLogger(),
+    );
+    await assert.rejects(
+      () => dead.getMyUserInfo(),
+      (err: unknown) =>
+        err instanceof ApiError &&
+        err.code === "unauthorized" &&
+        err.hint === "refresh_token_rejected",
+    );
   },
 );

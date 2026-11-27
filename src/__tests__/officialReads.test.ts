@@ -1,5 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { OfficialReadsClient } from "../clients/officialReads.ts";
 import { loadConfig } from "../config.ts";
 import { silentLogger, jsonResponse, mockFetch, installFetch } from "./helpers.ts";
@@ -448,4 +450,35 @@ test("a response missing the requested recommendations/statistics is bad_respons
   const isBadResponse = (err: unknown) => (err as { code?: string }).code === "bad_response";
   await assert.rejects(() => client.animeRecommendationsOfficial(1), isBadResponse);
   await assert.rejects(() => client.animeStatisticsOfficial(1), isBadResponse);
+});
+
+// Real official-API responses (fixtures/mal-live.json, captured with a real Client ID that
+// appears in none of them), so classification is checked against what MAL actually sends.
+const recordedOfficial = (
+  JSON.parse(readFileSync(join(import.meta.dirname, "fixtures", "mal-live.json"), "utf8")) as {
+    responses: Record<string, { status: number; body: unknown }>;
+  }
+).responses;
+
+test("recorded official-API errors classify as what they are", async (t) => {
+  const client = new OfficialReadsClient(loadConfig({ MAL_CLIENT_ID: "cid" }), silentLogger());
+  for (const [name, code, reason] of [
+    ["anime-not-found", "not_found", undefined], // MAL's `message` is "": no reason to quote
+    ["search-too-short", "bad_request", "invalid q"],
+    ["no-client-id", "forbidden", undefined],
+  ] as const) {
+    const r = recordedOfficial[name]!;
+    installFetch(
+      t,
+      mockFetch(() => jsonResponse(r.body, { status: r.status })),
+    );
+    await assert.rejects(
+      () => client.animeDetailsOfficial(1),
+      (err: unknown) => {
+        const e = err as { code?: string; upstreamReason?: string };
+        return e.code === code && e.upstreamReason === reason;
+      },
+      name,
+    );
+  }
 });
