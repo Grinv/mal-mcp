@@ -4,7 +4,7 @@
 import { inspect } from "node:util";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
@@ -125,6 +125,16 @@ const VERDICTS: [label: string, reply: () => Response, dead: boolean, hint?: str
     false,
     "refresh_token_other_client",
   ],
+  [
+    "the same with no message (the hint alone decides)",
+    () =>
+      jsonResponse(
+        { error: "invalid_request", hint: "Token is not linked to client" },
+        { status: 401 },
+      ),
+    false,
+    "refresh_token_other_client",
+  ],
   ["5xx", () => jsonResponse({ error: "boom" }, { status: 503 }), false],
   [
     "network",
@@ -187,6 +197,49 @@ for (const [label, reply, dead, hint] of VERDICTS) {
     );
   });
 }
+
+// The dead-verdict warning says what is on disk: a store that couldn't be emptied still holds
+// the refused token (a restart would send it again), so "cleared" would be false.
+test(
+  "logs: a dead verdict whose emptied store couldn't be saved says the file still holds it",
+  { skip: process.platform === "win32" || process.getuid?.() === 0 },
+  async (t) => {
+    const dir = join(tmpdir(), `mal-mcp-policy-${randomUUID()}`);
+    mkdirSync(dir);
+    t.after(() => {
+      chmodSync(dir, 0o700);
+      rmSync(dir, { recursive: true, force: true });
+    });
+    const storePath = join(dir, "tokens.json");
+    new TokenStore(storePath, silentLogger()).save({
+      accessToken: "old",
+      refreshToken: "R",
+      expiresAt: 0,
+    });
+    chmodSync(dir, 0o500); // readable, not writable: the save of the emptied state fails
+    installFetch(
+      t,
+      mockFetch((url) =>
+        url.includes("/oauth2/token")
+          ? real("token-refresh-garbage")()
+          : jsonResponse({ error: "invalid_token" }, { status: 401 }),
+      ),
+    );
+    const logger = recordingLogger();
+    const client = new MalClient(
+      loadConfig({ MAL_CLIENT_ID: "cid", HTTP_RETRIES: "0" }),
+      logger,
+      new TokenStore(storePath, logger),
+    );
+    await assert.rejects(() => client.getMyUserInfo());
+    assert.equal((JSON.parse(readFileSync(storePath, "utf8")) as TokenState).refreshToken, "R");
+    assert.ok(
+      logger.lines.some((l) => l.includes("the token file still holds it")),
+      logger.lines.join("\n"),
+    );
+    assert.ok(!logger.lines.some((l) => l.includes("cleared the stored tokens")));
+  },
+);
 
 test("logs: each row of the policy table", async (t) => {
   const logger = recordingLogger();
@@ -480,7 +533,12 @@ const LOGIN_STATES: [
   file: string | undefined,
   says: RegExp,
 ][] = [
-  ["no MAL_CLIENT_ID", {}, undefined, /needs MAL_CLIENT_ID first/],
+  [
+    "no MAL_CLIENT_ID",
+    {},
+    undefined,
+    /set MAL_CLIENT_ID in your MCP client config, then run login_mal/,
+  ],
   [
     "MAL_CLIENT_ID, no token file yet",
     { MAL_CLIENT_ID: "cid" },

@@ -495,50 +495,69 @@ describe("login", { timeout: 10_000 }, () => {
     assert.equal(client.isConfigured(), true);
   });
 
-  test("a refresh rejected after a login completed keeps the new login", async (t) => {
-    const port = await occupyPort(t);
-    const storePath = tempStorePath("refresh-vs-login");
-    rmSync(storePath, { force: true });
-    const store = new TokenStore(storePath, silentLogger());
-    store.save({ accessToken: "old", refreshToken: "R1", expiresAt: 0 });
-    // invalid_grant, which every version treated as dead: this tests the compare, not the code.
-    const { promise: refreshAnswer, resolve: answerRefresh } = Promise.withResolvers<void>();
-    installFetch(
-      t,
-      mockFetch(async (url, init) => {
-        if (url.includes("/oauth2/token")) {
-          const body = new URLSearchParams(String(init?.body ?? ""));
-          if (body.get("grant_type") === "authorization_code") {
-            return jsonResponse({ access_token: "A2", refresh_token: "R2", expires_in: 3600 });
-          }
-          await refreshAnswer; // R1's refresh is slow; the login completes meanwhile
-          return jsonResponse({ error: "invalid_grant" }, { status: 401 });
-        }
-        const auth = new Headers(init?.headers).get("authorization");
-        return auth === "Bearer A2"
-          ? jsonResponse({ id: 1, name: "me" })
-          : jsonResponse({ error: "unauthorized" }, { status: 401 });
-      }),
-    );
-    try {
-      const client = new MalClient(
-        loadConfig({ MAL_CLIENT_ID: "cid", MAL_OAUTH_PORT: String(port) }),
-        silentLogger(),
-        store,
-      );
-      const call = client.getMyUserInfo().catch((e: unknown) => e);
-      const { authorizeUrl } = await client.startLogin({ open: () => {} });
-      const state = new URL(authorizeUrl).searchParams.get("state")!;
-      await client.submitRedirect(`http://localhost:${port}/callback?code=C&state=${state}`);
-      answerRefresh();
-      await call;
-      const persisted = JSON.parse(readFileSync(storePath, "utf8")) as TokenState;
-      assert.equal(persisted.refreshToken, "R2", "the new login survives R1's rejection");
-      assert.equal(client.isConfigured(), true);
-    } finally {
+  // Whatever the refresh's outcome: a refused token (dead, or another Client ID's), a rejected
+  // Client ID, an outage. The other-client row once failed the call despite the new login.
+  const REFRESH_REPLIES: [string, () => Response][] = [
+    ["invalid_grant", () => jsonResponse({ error: "invalid_grant" }, { status: 401 })],
+    [
+      "another Client ID's token",
+      () =>
+        jsonResponse(
+          { error: "invalid_request", hint: "Token is not linked to client" },
+          { status: 401 },
+        ),
+    ],
+    ["invalid_client", () => jsonResponse({ error: "invalid_client" }, { status: 401 })],
+    ["5xx", () => jsonResponse({ error: "boom" }, { status: 503 })],
+  ];
+  for (const [label, refreshReply] of REFRESH_REPLIES)
+    test(`a refresh failing (${label}) after a login completed keeps the new login`, async (t) => {
+      const port = await occupyPort(t);
+      const storePath = tempStorePath("refresh-vs-login");
       rmSync(storePath, { force: true });
-    }
-  });
+      const store = new TokenStore(storePath, silentLogger());
+      store.save({ accessToken: "old", refreshToken: "R1", expiresAt: 0 });
+      const { promise: refreshAnswer, resolve: answerRefresh } = Promise.withResolvers<void>();
+      installFetch(
+        t,
+        mockFetch(async (url, init) => {
+          if (url.includes("/oauth2/token")) {
+            const body = new URLSearchParams(String(init?.body ?? ""));
+            if (body.get("grant_type") === "authorization_code") {
+              return jsonResponse({ access_token: "A2", refresh_token: "R2", expires_in: 3600 });
+            }
+            await refreshAnswer; // R1's refresh is slow; the login completes meanwhile
+            return refreshReply();
+          }
+          const auth = new Headers(init?.headers).get("authorization");
+          return auth === "Bearer A2"
+            ? jsonResponse({ id: 1, name: "me" })
+            : jsonResponse({ error: "unauthorized" }, { status: 401 });
+        }),
+      );
+      try {
+        const client = new MalClient(
+          loadConfig({ MAL_CLIENT_ID: "cid", MAL_OAUTH_PORT: String(port), HTTP_RETRIES: "0" }),
+          silentLogger(),
+          store,
+        );
+        const call = client.getMyUserInfo().catch((e: unknown) => e);
+        const { authorizeUrl } = await client.startLogin({ open: () => {} });
+        const state = new URL(authorizeUrl).searchParams.get("state")!;
+        await client.submitRedirect(`http://localhost:${port}/callback?code=C&state=${state}`);
+        answerRefresh();
+        assert.deepEqual(
+          await call,
+          { id: 1, name: "me" },
+          "the call is answered with the new login",
+        );
+        const persisted = JSON.parse(readFileSync(storePath, "utf8")) as TokenState;
+        assert.equal(persisted.refreshToken, "R2", "the new login survives R1's rejection");
+        assert.equal(client.isConfigured(), true);
+      } finally {
+        rmSync(storePath, { force: true });
+      }
+    });
 
   test("submitRedirect without a started login errors", async () => {
     const client = new MalClient(loadConfig({ MAL_CLIENT_ID: "cid" }), silentLogger());

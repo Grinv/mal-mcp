@@ -27,10 +27,10 @@ import { defineTool, registerTools } from "./spec.ts";
 // What to do, per reason the personal-list tools can't run (MalClient.loginState).
 const NEEDS_LOGIN: Record<Exclude<LoginState, "ready">, string> = {
   no_client_id:
-    "This tool needs a MyAnimeList login, which needs MAL_CLIENT_ID first: register a MAL API " +
-    "app (type 'other') at https://myanimelist.net/apiconfig, set MAL_CLIENT_ID in your MCP " +
-    "client config, then run login_mal once — the token is stored and refreshed automatically " +
-    "afterwards. See docs/auth.md.",
+    "This tool needs a MyAnimeList login: register a MAL API app (type 'other') at " +
+    "https://myanimelist.net/apiconfig, set MAL_CLIENT_ID in your MCP client config, then run " +
+    "login_mal once — the token is stored and refreshed automatically afterwards. See " +
+    "docs/auth.md (it also covers supplying a token through the environment instead).",
   not_logged_in:
     "This tool needs a MyAnimeList login: run login_mal once — the token is stored and " +
     "refreshed automatically afterwards. See docs/auth.md.",

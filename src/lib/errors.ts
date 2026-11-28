@@ -69,6 +69,9 @@ export interface ApiErrorOptions {
   upstreamReason?: string;
   /** The upstream's machine-readable error code, e.g. OAuth's `error: "invalid_grant"`. */
   upstreamError?: string;
+  /** An OAuth server's diagnosis behind a generic message (MAL's `hint`, e.g. "Token is not
+   *  linked to client"): read as a fact, never shown. */
+  upstreamHint?: string;
   status?: number;
   /** Override KIND[code].transient for one occurrence. */
   retryable?: boolean;
@@ -89,6 +92,7 @@ export class ApiError extends Error {
   readonly credential: Credential | undefined;
   readonly upstreamReason: string | undefined;
   readonly upstreamError: string | undefined;
+  readonly upstreamHint: string | undefined;
 
   constructor(opts: ApiErrorOptions) {
     super(opts.message, opts.cause === undefined ? undefined : { cause: opts.cause });
@@ -100,6 +104,7 @@ export class ApiError extends Error {
     this.credential = opts.credential;
     this.upstreamReason = opts.upstreamReason;
     this.upstreamError = opts.upstreamError;
+    this.upstreamHint = opts.upstreamHint;
   }
 }
 
@@ -151,6 +156,7 @@ export function withHint(err: ApiError, hint: ApiErrorHint, message = err.messag
     message,
     upstreamReason: err.upstreamReason,
     upstreamError: err.upstreamError,
+    upstreamHint: err.upstreamHint,
     status: err.status,
     retryable: err.retryable,
     credential: err.credential,

@@ -38,22 +38,18 @@ function errMsg(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-/** Whether a token-endpoint error says the refresh token itself is dead (see #doRefresh): RFC
- *  6749's `invalid_grant`, or what MAL actually sends for one — `401 invalid_request`. MAL also
- *  answers any malformed request with `400 invalid_request` (fixtures/mal-live.json), which says
- *  nothing about the token, so for that code the status decides. */
-function isDeadRefreshToken(err: ApiError): boolean {
-  return (
-    err.upstreamError === "invalid_grant" ||
-    (err.upstreamError === "invalid_request" && err.status === 401 && !isOtherClientsToken(err))
-  );
-}
-
-/** MAL's same `401 invalid_request` for a live refresh token issued under another Client ID: only
- *  its `hint` tells the two apart (both captured live, fixtures/mal-live.json). The token still
- *  works with the Client ID it was issued for, so it is kept, like `invalid_client`. */
-function isOtherClientsToken(err: ApiError): boolean {
-  return /not linked to client/i.test(err.upstreamReason ?? "");
+/** Whether a token-endpoint error refuses the refresh token itself (see #doRefresh), and how:
+ *  - "dead": RFC 6749's `invalid_grant`, or what MAL actually sends — `401 invalid_request`.
+ *    MAL also answers any malformed request with `400 invalid_request`, which says nothing about
+ *    the token, so for that code the status decides.
+ *  - "other_client": MAL's same `401 invalid_request` for a live token issued under another
+ *    Client ID; only its `hint` tells the two apart. The token still works with its own Client
+ *    ID, so it is kept, like `invalid_client`.
+ *  All captured live (fixtures/mal-live.json). */
+function refusedRefreshToken(err: ApiError): "dead" | "other_client" | undefined {
+  if (err.upstreamError === "invalid_grant") return "dead";
+  if (err.upstreamError !== "invalid_request" || err.status !== 401) return undefined;
+  return /not linked to client/i.test(err.upstreamHint ?? "") ? "other_client" : "dead";
 }
 
 // A token request is never abandoned on a cancel (lib/http.ts), but a timeout still ends it — and
@@ -153,6 +149,7 @@ export class MalAuthManager {
     return stored ? "logged_out" : "not_logged_in";
   }
 
+  /** loginState() is "ready". */
   isConfigured(): boolean {
     return this.loginState() === "ready";
   }
@@ -283,55 +280,57 @@ export class MalAuthManager {
       res = await this.#tokenRequest(body);
       secret(res.access_token, res.refresh_token);
     } catch (err) {
-      // MAL's verdict that the refresh token is dead reaches the agent as "The request was
-      // rejected as invalid" — no hint that re-authorizing is the fix — so restate it as
-      // `unauthorized`, which carries the login_mal guidance. Only for that verdict
-      // (isDeadRefreshToken): RFC 6749 §5.2 names it `invalid_grant`, but MAL itself answers a
-      // spent, revoked or garbage refresh token with `401 {"error":"invalid_request","message":
-      // "The refresh token is invalid."}` (captured live) — and a malformed request with that
-      // same code at 400, so for `invalid_request` the status decides. Anything else says
+      // Not an ApiError: our own bug, which must surface whatever else happened meanwhile.
+      if (!(err instanceof ApiError)) throw err;
+      // A login that finished while this request was in flight already replaced the token it
+      // sent: that state is newer, so its access token answers, whatever became of this refresh
+      // (never empty: the token schema requires one, and no other replacement can happen during
+      // a refresh, as #adoptIfEmptyHanded only runs when there is nothing to refresh with).
+      if (this.#state !== before) return this.#state.accessToken;
+      // Only a refused refresh token is restated (refusedRefreshToken). Anything else says
       // nothing about the token, and discarding it would log the user out: an outage (a 5xx, a
       // dropped connection, a 200 whose body isn't a token) or `invalid_client` (a wrong
       // MAL_CLIENT_ID — fix the env var and the stored token still works).
-      if (err instanceof ApiError && isOtherClientsToken(err)) {
+      const refused = refusedRefreshToken(err);
+      if (!refused) throw err;
+      // MAL rotates the refresh token on every use, so another process that spent this same
+      // token a moment earlier makes ours fail. If it saved the new pair, carry on with that;
+      // wiping the store here would log that other process out as well.
+      if (!retried && this.#adoptStoreUpdate()) {
+        return this.#hasFreshAccessToken() ? this.#state.accessToken : this.#doRefresh(true);
+      }
+      if (refused === "other_client") {
         this.#logger.warn(
-          `MyAnimeList refused the refresh token for this MAL_CLIENT_ID: ${err.message}`,
+          `MyAnimeList refused the refresh token for this MAL_CLIENT_ID: ${err.message} ` +
+            `(${err.upstreamHint})`,
         );
         throw withHint(err, "refresh_token_other_client");
       }
-      if (err instanceof ApiError && isDeadRefreshToken(err)) {
-        // MAL rotates the refresh token on every use, so another process that spent this same
-        // token a moment earlier makes ours fail. If it saved the new pair, carry on with that;
-        // wiping the store here would log that other process out as well.
-        if (!retried && this.#adoptStoreUpdate()) {
-          return this.#hasFreshAccessToken() ? this.#state.accessToken : this.#doRefresh(true);
-        }
-        // A login that finished while this request was in flight already replaced the token MAL
-        // just rejected: that state is newer, so its access token answers (never empty: the
-        // token schema requires one, and no other replacement can happen during a refresh, as
-        // #adoptIfEmptyHanded only runs when there is nothing to refresh with).
-        if (this.#state !== before) return this.#state.accessToken;
-        // Drop the dead token so the next personal-list call fails fast with the same advice
-        // instead of replaying this exchange against MAL every time (nothing re-supplies it, not
-        // even a restart: the emptied store owns the tokens, see the constructor;
-        // #refreshToken reads only the state).
-        this.#state = { accessToken: "", refreshToken: "", expiresAt: 0 };
-        this.#persist();
-        // Logged: it ends the login, and the emptied store now outranks any env token.
-        this.#logger.warn(
-          `MyAnimeList rejected the refresh token (${err.message}); cleared the stored tokens — run login_mal`,
-        );
-        throw new ApiError({
-          code: "unauthorized",
-          message:
-            "MyAnimeList rejected the stored refresh token; it has expired or been revoked. " +
-            "Run the login_mal tool to re-authorize.",
-          upstreamReason: err.upstreamReason,
-          hint: "refresh_token_rejected",
-          cause: err,
-        });
-      }
-      throw err;
+      // Drop the dead token so the next personal-list call fails fast with the same advice
+      // instead of replaying this exchange against MAL every time (nothing re-supplies it, not
+      // even a restart: the emptied store owns the tokens, see the constructor; #refreshToken
+      // reads only the state). Logged: it ends the login, and the emptied store now outranks any
+      // env token — or, if it couldn't be saved, the file still holds the refused token.
+      this.#state = { accessToken: "", refreshToken: "", expiresAt: 0 };
+      const unsaved = this.#persist();
+      this.#logger.warn(
+        `MyAnimeList rejected the refresh token (${err.message}); ` +
+          (unsaved
+            ? "the token file still holds it (see above) — run login_mal"
+            : "cleared the stored tokens — run login_mal"),
+      );
+      // MAL's verdict reaches the agent as "The request was rejected as invalid" — no hint that
+      // re-authorizing is the fix — so restate it as `unauthorized`, which carries the login_mal
+      // guidance.
+      throw new ApiError({
+        code: "unauthorized",
+        message:
+          "MyAnimeList rejected the stored refresh token; it has expired or been revoked. " +
+          "Run the login_mal tool to re-authorize.",
+        upstreamReason: err.upstreamReason,
+        hint: "refresh_token_rejected",
+        cause: err,
+      });
     }
 
     // Same race, success side: a login that finished meanwhile is newer than this answer for

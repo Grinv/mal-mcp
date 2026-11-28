@@ -134,7 +134,8 @@ const STATISTICS = z.looseObject({ statistics: officialAnimeStatisticsSchema });
 // (exclude unless explicitly "white") — this filter's only job is honoring an explicit
 // `sfw: true` request, so treating a missing/unexpected value as unsafe is the correct default.
 // `nsfw` alone isn't Tenrai's `sfw`: MAL marks R+ titles "white" too (High School DxD, checked
-// live), and `sfw` promises to exclude R+ and Rx, so an anime's rating decides as well.
+// live), and `sfw` promises to exclude R+ and Rx, so an anime's rating decides as well. A
+// missing rating isn't one of them, as on Tenrai (manga have none at all).
 const ADULT_RATINGS = new Set(["r+", "rx"]);
 function isSfw(node: { nsfw?: string | undefined; rating?: string | undefined }): boolean {
   return node.nsfw === "white" && !ADULT_RATINGS.has(node.rating ?? "");

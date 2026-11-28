@@ -41,8 +41,9 @@ export function buildServer(config: Config, logger: Logger): McpServer {
   const mal = new MalClient(config, logger, tokenStore);
   // Checked against the live token store (via isConfigured), not env vars alone, so a user
   // who already ran login_mal sees the accurate state at startup.
+  const loginState = mal.loginState();
   logger.info(
-    `personal-list tools ${mal.isConfigured() ? "enabled" : `unavailable (${mal.loginState()})`}`,
+    `personal-list tools ${loginState === "ready" ? "enabled" : `unavailable (${loginState})`}`,
   );
   // OfficialReadsClient is the fallback for read tools when Tenrai (the primary read backend,
   // itself a beta service) fails; it structurally satisfies ReadFallback, needs only a Client ID

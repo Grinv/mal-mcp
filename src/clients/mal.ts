@@ -95,6 +95,7 @@ export class MalClient {
     return this.#auth.loginState();
   }
 
+  /** loginState() is "ready". */
   isConfigured(): boolean {
     return this.#auth.isConfigured();
   }
