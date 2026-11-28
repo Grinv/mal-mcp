@@ -39,8 +39,8 @@ export function buildServer(config: Config, logger: Logger): McpServer {
   const tokenStore = new TokenStore(config.auth.tokenStorePath ?? defaultTokenStorePath(), logger);
 
   const mal = new MalClient(config, logger, tokenStore);
-  // Checked against the live token store (via isConfigured), not env vars alone, so a user
-  // who already ran login_mal sees the accurate state at startup.
+  // Checked against the live token store (loginState), not env vars alone, so a user who
+  // already ran login_mal sees the accurate state at startup.
   const loginState = mal.loginState();
   logger.info(
     `personal-list tools ${loginState === "ready" ? "enabled" : `unavailable (${loginState})`}`,

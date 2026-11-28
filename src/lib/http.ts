@@ -201,8 +201,9 @@ export class HttpClient {
   }
 }
 
-// Common upstream JSON error body shape: { status, type, message, error, path, ... }. Only
-// `message` is read; every other field is ignored.
+// Common upstream JSON error body shape: { status, type, message, error, path, ... }. `message`
+// is the stated reason; `error` and OAuth's `hint` are facts the refresh-token verdict reads
+// (malAuth.ts refusedRefreshToken). Every other field is ignored.
 interface UpstreamErrorBody {
   message?: string;
   error?: string;
@@ -222,7 +223,9 @@ async function toHttpError(res: Response, credential?: Credential): Promise<ApiE
   // Capped at 500 chars (a `message` can be a stack dump) — redacted first: a credential cut in
   // half is no longer its value, and nothing downstream could mask it (errors.ts redact).
   const reason = body?.message ? redact(body.message).slice(0, 500) || undefined : undefined;
-  const logged = reason ?? redact(raw).slice(0, 500);
+  const hint = body?.hint ? redact(body.hint).slice(0, 500) || undefined : undefined;
+  const stated = [reason, hint && `(${hint})`].filter(Boolean).join(" ");
+  const logged = stated || redact(raw).slice(0, 500);
   const retryAfter = parseRetryAfter(res.headers.get("retry-after"));
   return new ApiError({
     code,
@@ -232,7 +235,7 @@ async function toHttpError(res: Response, credential?: Credential): Promise<ApiE
     // Only a structured reason reaches the agent; a raw body may be an HTML error page.
     ...(reason ? { upstreamReason: reason } : {}),
     ...(body?.error ? { upstreamError: body.error } : {}),
-    ...(body?.hint ? { upstreamHint: body.hint } : {}),
+    ...(hint ? { upstreamHint: hint } : {}),
     credential,
     ...(retryAfter === undefined ? {} : { cause: { retryAfterMs: retryAfter } }),
   });

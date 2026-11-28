@@ -200,7 +200,7 @@ export class OfficialReadsClient {
   }
 
   /** Whether Client-ID-only public reads are available (just an app registration — no
-   *  user login needed), independent of MalClient's personal-list `isConfigured()`. */
+   *  user login needed), independent of MalClient's personal-list `loginState()`. */
   hasClientId(): boolean {
     return Boolean(this.#clientId);
   }

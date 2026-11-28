@@ -126,6 +126,16 @@ const VERDICTS: [label: string, reply: () => Response, dead: boolean, hint?: str
     "refresh_token_other_client",
   ],
   [
+    "the same said in the message, with no hint",
+    () =>
+      jsonResponse(
+        { error: "invalid_request", message: "Token is not linked to client" },
+        { status: 401 },
+      ),
+    false,
+    "refresh_token_other_client",
+  ],
+  [
     "the same with no message (the hint alone decides)",
     () =>
       jsonResponse(
@@ -192,16 +202,20 @@ for (const [label, reply, dead, hint] of VERDICTS) {
     }
     // Ending the login is never silent: the emptied store now outranks any env token.
     assert.equal(
-      logger.lines.some((l) => l.includes("cleared the stored tokens")),
+      logger.lines.some((l) => l.includes("cleared the token file")),
       dead,
     );
+    // MAL's diagnosis stays in the log (the real dead-token reply carries one).
+    if (label.startsWith("401 invalid_request (MAL's real reply)")) {
+      assert.ok(logger.lines.some((l) => l.includes("(Cannot decrypt the refresh token)")));
+    }
   });
 }
 
 // The dead-verdict warning says what is on disk: a store that couldn't be emptied still holds
 // the refused token (a restart would send it again), so "cleared" would be false.
 test(
-  "logs: a dead verdict whose emptied store couldn't be saved says the file still holds it",
+  "logs: a dead verdict whose emptied store couldn't be saved says the file still holds a token",
   { skip: process.platform === "win32" || process.getuid?.() === 0 },
   async (t) => {
     const dir = join(tmpdir(), `mal-mcp-policy-${randomUUID()}`);
@@ -233,11 +247,9 @@ test(
     );
     await assert.rejects(() => client.getMyUserInfo());
     assert.equal((JSON.parse(readFileSync(storePath, "utf8")) as TokenState).refreshToken, "R");
-    assert.ok(
-      logger.lines.some((l) => l.includes("the token file still holds it")),
-      logger.lines.join("\n"),
-    );
-    assert.ok(!logger.lines.some((l) => l.includes("cleared the stored tokens")));
+    const log = logger.lines.join("\n");
+    assert.match(log, /Could not empty the MyAnimeList token file .*still holds the old token/);
+    assert.doesNotMatch(log, /it works for now|cleared the token file/);
   },
 );
 
@@ -484,7 +496,7 @@ test("token state: a store file that can't be parsed still wins over the env", (
     logger,
     new TokenStore(storePath, logger),
   );
-  assert.equal(client.isConfigured(), false);
+  assert.equal(client.loginState() === "ready", false);
   assert.equal(readFileSync(storePath, "utf8"), "{not json", "left as it was");
   assert.ok(logger.lines.some((l) => /delete that file/.test(l)));
 });
@@ -513,7 +525,7 @@ test("token state: a restart after a dead verdict keeps the store, not the env t
   assert.equal(tokenPosts, 1);
   const logger = recordingLogger();
   const restarted = start(logger);
-  assert.equal(restarted.isConfigured(), false, "not reported usable");
+  assert.equal(restarted.loginState() === "ready", false, "not reported usable");
   await assert.rejects(() => restarted.getMyUserInfo());
   assert.equal(tokenPosts, 1, "the dead env token is not sent again");
   assert.ok(
@@ -521,7 +533,7 @@ test("token state: a restart after a dead verdict keeps the store, not the env t
     "the log says how to use env",
   );
   rmSync(storePath);
-  assert.equal(start().isConfigured(), true, "no store file: the env token starts one");
+  assert.equal(start().loginState() === "ready", true, "no store file: the env token starts one");
 });
 
 // Why the personal-list tools can't run decides what the agent is told: each reason has its own
@@ -568,3 +580,73 @@ for (const [label, env, file, says] of LOGIN_STATES) {
     assert.equal(/apiconfig/.test(text), !env.MAL_CLIENT_ID, text);
   });
 }
+
+// A refusal for another Client ID is not the end either: a process using the right Client ID may
+// have logged in since and saved its pair to the shared store, which is then taken over.
+test("token state: after another Client ID's refusal, a newer pair in the store is adopted", async (t) => {
+  const storePath = join(tmpdir(), `mal-mcp-policy-${randomUUID()}.json`);
+  t.after(() => rmSync(storePath, { force: true }));
+  const store = new TokenStore(storePath, silentLogger());
+  store.save({ accessToken: "old", refreshToken: "R-other", expiresAt: 0 });
+  const posted: string[] = [];
+  installFetch(
+    t,
+    mockFetch((url, init) => {
+      if (url.includes("/oauth2/token")) {
+        const token = new URLSearchParams(String(init?.body ?? "")).get("refresh_token")!;
+        posted.push(token);
+        if (token === "R-other") {
+          // Meanwhile another process logged in with this Client ID.
+          new TokenStore(storePath, silentLogger()).save({
+            accessToken: "A-new",
+            refreshToken: "R-new",
+            expiresAt: 0,
+          });
+          return real("token-refresh-other-client")();
+        }
+        return jsonResponse({
+          access_token: "A-fresh",
+          refresh_token: "R-fresh",
+          expires_in: 3600,
+        });
+      }
+      const auth = new Headers(init?.headers).get("authorization");
+      return auth === "Bearer A-fresh"
+        ? jsonResponse({ id: 1, name: "me" })
+        : jsonResponse({ error: "invalid_token" }, { status: 401 });
+    }),
+  );
+  const client = new MalClient(
+    loadConfig({ MAL_CLIENT_ID: "cid", HTTP_RETRIES: "0" }),
+    silentLogger(),
+    store,
+  );
+  assert.equal((await client.getMyUserInfo()).name, "me");
+  assert.deepEqual(posted, ["R-other", "R-new"]);
+});
+
+test("logs: MAL's OAuth hint is capped and redacted like the message", async (t) => {
+  const http = new HttpClient({
+    baseUrl: "https://example.test",
+    logger: silentLogger(),
+    retries: 0,
+  });
+  const held = "held-credential-value-123";
+  secret(held);
+  installFetch(
+    t,
+    mockFetch(() =>
+      jsonResponse(
+        { error: "invalid_request", hint: `${held} ${"x".repeat(2000)}` },
+        { status: 401 },
+      ),
+    ),
+  );
+  const err = await http.getJson("x", { schema: z.unknown() }).then(
+    () => undefined,
+    (e: unknown) => e as ApiError,
+  );
+  assert.ok(err?.upstreamHint && err.upstreamHint.length <= 500);
+  assert.ok(!err.upstreamHint.includes(held) && !err.message.includes(held));
+  assert.ok(err.message.length < 600);
+});

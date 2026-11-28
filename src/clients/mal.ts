@@ -95,11 +95,6 @@ export class MalClient {
     return this.#auth.loginState();
   }
 
-  /** loginState() is "ready". */
-  isConfigured(): boolean {
-    return this.#auth.isConfigured();
-  }
-
   /** Whether login_mal can start: it needs MAL_CLIENT_ID. */
   hasClientId(): boolean {
     return this.#auth.hasClientId();

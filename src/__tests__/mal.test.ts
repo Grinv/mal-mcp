@@ -337,7 +337,7 @@ describe("login", { timeout: 10_000 }, () => {
     });
     installFetch(t, mock);
     const client = new MalClient(config, silentLogger());
-    assert.equal(client.isConfigured(), false);
+    assert.equal(client.loginState() === "ready", false);
 
     const { authorizeUrl, redirectUri } = await client.startLogin({ open: () => {} });
     assert.match(authorizeUrl, /\/authorize\?/);
@@ -348,7 +348,7 @@ describe("login", { timeout: 10_000 }, () => {
     const state = new URL(authorizeUrl).searchParams.get("state");
     assert.ok(state, "authorize URL carries a random state");
     await client.submitRedirect(`http://localhost:${port}/callback?code=THECODE&state=${state}`);
-    assert.equal(client.isConfigured(), true); // token obtained → tools unlock live
+    assert.equal(client.loginState() === "ready", true); // token obtained → tools unlock live
 
     const body = tokenBodies[0] ?? "";
     assert.match(body, /grant_type=authorization_code/);
@@ -492,7 +492,7 @@ describe("login", { timeout: 10_000 }, () => {
       loginReply: { access_token: "A2", expires_in: 3600 },
     });
     assert.equal(persisted.accessToken, "A2");
-    assert.equal(client.isConfigured(), true);
+    assert.equal(client.loginState() === "ready", true);
   });
 
   // Whatever the refresh's outcome: a refused token (dead, or another Client ID's), a rejected
@@ -553,7 +553,7 @@ describe("login", { timeout: 10_000 }, () => {
         );
         const persisted = JSON.parse(readFileSync(storePath, "utf8")) as TokenState;
         assert.equal(persisted.refreshToken, "R2", "the new login survives R1's rejection");
-        assert.equal(client.isConfigured(), true);
+        assert.equal(client.loginState() === "ready", true);
       } finally {
         rmSync(storePath, { force: true });
       }
@@ -648,7 +648,7 @@ test("MAL's own 401 invalid_request for a dead refresh token clears it once", as
       );
     }
     assert.equal(tokenPosts, 1, "the dead token is not re-sent");
-    assert.equal(client.isConfigured(), false);
+    assert.equal(client.loginState() === "ready", false);
   } finally {
     rmSync(storePath, { force: true });
   }
@@ -833,7 +833,7 @@ test("an emptied token store (logged out) is kept over an env access token", (t)
     silentLogger(),
     store,
   );
-  assert.equal(client.isConfigured(), false);
+  assert.equal(client.loginState() === "ready", false);
 });
 
 test("a rejected refresh token reports as unauthorized and points at login_mal", async (t) => {
@@ -894,7 +894,7 @@ test("a rejected env refresh token isn't replayed against MAL on every call", as
   await assert.rejects(() => client.getMyUserInfo(), /login_mal/);
   await assert.rejects(() => client.getMyUserInfo());
   assert.equal(refreshCalls, 1);
-  assert.equal(client.isConfigured(), false);
+  assert.equal(client.loginState() === "ready", false);
 });
 
 test("a refresh response without a refresh_token keeps the one we have", async (t) => {
@@ -1023,7 +1023,7 @@ describe("login callback listener", { timeout: 10_000 }, () => {
     const { client } = await started(t, port);
     const page = await get(port, "/callback?code=X&state=forged");
     assert.doesNotMatch(page, /Logged in/);
-    assert.equal(client.isConfigured(), false);
+    assert.equal(client.loginState() === "ready", false);
   });
 
   test("the same code arriving by listener and by paste is exchanged once, and both succeed", async (t) => {
@@ -1033,7 +1033,7 @@ describe("login callback listener", { timeout: 10_000 }, () => {
     assert.match(page, /Logged in/);
     await client.submitRedirect(`http://localhost:${port}/callback?code=ONE&state=${state}`);
     assert.equal(exchanges(), 1);
-    assert.equal(client.isConfigured(), true);
+    assert.equal(client.loginState() === "ready", true);
   });
 
   test("a denied authorization ends the pending login", async (t) => {
@@ -1077,14 +1077,14 @@ test("a process with no token picks up a login another process saved", async (t)
     silentLogger(),
     new TokenStore(storePath, silentLogger()),
   );
-  assert.equal(b.isConfigured(), false);
+  assert.equal(b.loginState() === "ready", false);
   // login_mal ran in another client's server process.
   new TokenStore(storePath, silentLogger()).save({
     accessToken: "from-a",
     refreshToken: "r-a",
     expiresAt: Date.now() + 3_600_000,
   });
-  assert.equal(b.isConfigured(), true);
+  assert.equal(b.loginState() === "ready", true);
   const res = (await b.getMyUserInfo()) as Record<string, unknown>;
   assert.equal(res["used"], "Bearer from-a");
 });
@@ -1108,7 +1108,7 @@ test("a process locked out by a lost refresh race recovers once the winner saves
   );
   const b = new MalClient(loadConfig({ MAL_CLIENT_ID: "id" }), silentLogger(), store);
   await assert.rejects(() => b.getMyUserInfo(), /login_mal/);
-  assert.equal(b.isConfigured(), false);
+  assert.equal(b.loginState() === "ready", false);
   new TokenStore(storePath, silentLogger()).save({
     accessToken: "a1",
     refreshToken: "r1",
@@ -1143,7 +1143,7 @@ test("a code exchange that failed on a blip can be retried with the same paste",
   await assert.rejects(() => client.submitRedirect(redirect));
   await client.submitRedirect(redirect);
   assert.equal(exchanges, 2);
-  assert.equal(client.isConfigured(), true);
+  assert.equal(client.loginState() === "ready", true);
 });
 
 test("the callback page says when the token couldn't be saved", { timeout: 10_000 }, async (t) => {
