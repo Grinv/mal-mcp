@@ -161,8 +161,10 @@ does the same.
 ## not_configured
 
 The tool needs credentials that aren't set up: a MyAnimeList login for the
-personal-list tools, or `MAL_CLIENT_ID` for `login_mal`. `detail` says what to
-set. See [auth.md](auth.md).
+personal-list tools, or `MAL_CLIENT_ID` for `login_mal`. `detail` says why and
+what to do: set `MAL_CLIENT_ID` first if it's missing; otherwise run
+`login_mal` — for a first login, after MyAnimeList refused the saved refresh
+token, or when the token file can't be read. See [auth.md](auth.md).
 
 ## invalid_arguments
 

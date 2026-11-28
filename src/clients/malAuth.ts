@@ -61,6 +61,10 @@ function isOtherClientsToken(err: ApiError): boolean {
 // answer is the lesser evil, so token requests wait at least this long (or HTTP_TIMEOUT_MS, if
 // set higher).
 const TOKEN_TIMEOUT_MS = 60_000;
+
+/** Why the personal-list tools are or aren't usable (MalAuthManager.loginState). */
+export type LoginState =
+  "ready" | "no_client_id" | "not_logged_in" | "logged_out" | "store_unusable";
 export class MalAuthManager {
   readonly #oauth: HttpClient;
   readonly #tokenTimeoutMs: number;
@@ -135,19 +139,32 @@ export class MalAuthManager {
     }
   }
 
-  /** Whether the personal-list tools are usable right now — a valid access
-   *  token in hand, or the means to refresh one. Computed live (not a static
-   *  config snapshot) so a token obtained via login_mal during this session, or
-   *  loaded from the token store, counts immediately. */
+  /** Whether the personal-list tools are usable right now, and if not, why — a fact, so the tool
+   *  can say what to do about it (tools/mylist.ts). Computed live (not a static config snapshot)
+   *  so a token obtained via login_mal during this session, or loaded from the token store,
+   *  counts immediately. */
+  loginState(): LoginState {
+    const stored = this.#adoptIfEmptyHanded();
+    if (this.#state.accessToken || this.#canRefresh()) return "ready";
+    if (!this.#auth.clientId) return "no_client_id";
+    if (stored === "unusable") return "store_unusable";
+    // A store file with no usable token is one a dead-token verdict emptied (#doRefresh): the
+    // only save of an empty state.
+    return stored ? "logged_out" : "not_logged_in";
+  }
+
   isConfigured(): boolean {
-    this.#adoptIfEmptyHanded();
-    return Boolean(this.#state.accessToken || this.#canRefresh());
+    return this.loginState() === "ready";
   }
 
   /** With no usable token in memory, look at the shared store: another process may have logged
-   *  in since we started, or saved a fresh pair after MAL rejected ours in a refresh race. */
-  #adoptIfEmptyHanded(): void {
-    if (!this.#hasFreshAccessToken() && !this.#canRefresh()) this.#adoptStoreUpdate();
+   *  in since we started, or saved a fresh pair after MAL rejected ours in a refresh race.
+   *  Returns what the store held (undefined when it wasn't read). */
+  #adoptIfEmptyHanded(): ReturnType<TokenStore["load"]> {
+    if (this.#hasFreshAccessToken() || this.#canRefresh()) return undefined;
+    const stored = this.#store?.load();
+    this.#adoptStoreUpdate(stored);
+    return stored;
   }
 
   // Can we silently refresh? A client id plus the state's own refresh token. The client secret
@@ -169,8 +186,7 @@ export class MalAuthManager {
 
   /** Take over the tokens another server process wrote to the shared store since we last read or
    *  wrote it. Returns whether anything changed. */
-  #adoptStoreUpdate(): boolean {
-    const stored = this.#store?.load();
+  #adoptStoreUpdate(stored = this.#store?.load()): boolean {
     if (typeof stored !== "object" || !stored.refreshToken) return false;
     if (stored.refreshToken === this.#storeRefreshToken) return false;
     this.#state = stored;

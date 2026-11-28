@@ -20,7 +20,15 @@ import { withFallback } from "../clients/readFallback.ts";
 import { rawPersonFullSchema } from "../lib/format.ts";
 import { TokenStore, type TokenState } from "../lib/tokenStore.ts";
 import { loadConfig } from "../config.ts";
-import { installFetch, jsonResponse, mockFetch, recordingLogger, silentLogger } from "./helpers.ts";
+import {
+  connectServer,
+  installFetch,
+  jsonResponse,
+  mockFetch,
+  recordingLogger,
+  silentLogger,
+  toolText,
+} from "./helpers.ts";
 
 const entry = z.looseObject({
   mal_id: z.int().positive(),
@@ -462,3 +470,43 @@ test("token state: a restart after a dead verdict keeps the store, not the env t
   rmSync(storePath);
   assert.equal(start().isConfigured(), true, "no store file: the env token starts one");
 });
+
+// Why the personal-list tools can't run decides what the agent is told: each reason has its own
+// sentence (tools/mylist.ts), never one text guessing at all of them — after a rejected refresh
+// token it once said to register a MAL app and set MAL_CLIENT_ID, both already done.
+const LOGIN_STATES: [
+  label: string,
+  env: NodeJS.ProcessEnv,
+  file: string | undefined,
+  says: RegExp,
+][] = [
+  ["no MAL_CLIENT_ID", {}, undefined, /needs MAL_CLIENT_ID first/],
+  [
+    "MAL_CLIENT_ID, no token file yet",
+    { MAL_CLIENT_ID: "cid" },
+    undefined,
+    /^This tool needs a MyAnimeList login: run login_mal once/,
+  ],
+  [
+    "a token file a dead-token verdict emptied (env tokens shadowed)",
+    { MAL_CLIENT_ID: "cid", MAL_REFRESH_TOKEN: "R-env" },
+    JSON.stringify({ accessToken: "", refreshToken: "", expiresAt: 0 }),
+    /can no longer be renewed/,
+  ],
+  ["a token file that can't be parsed", { MAL_CLIENT_ID: "cid" }, "{not json", /can't be read/],
+];
+for (const [label, env, file, says] of LOGIN_STATES) {
+  test(`login state: ${label} -> its own advice`, async (t) => {
+    const storePath = join(tmpdir(), `mal-mcp-policy-${randomUUID()}.json`);
+    t.after(() => rmSync(storePath, { force: true }));
+    if (file !== undefined) writeFileSync(storePath, file);
+    const { client, close } = await connectServer({ ...env, MAL_TOKEN_STORE: storePath });
+    t.after(close);
+    const res = await client.callTool({ name: "get_my_anime_list", arguments: {} });
+    assert.equal(res.isError, true);
+    const text = toolText(res);
+    assert.match(text, says);
+    // Only the reason that lacks it sends the user to register an app.
+    assert.equal(/apiconfig/.test(text), !env.MAL_CLIENT_ID, text);
+  });
+}

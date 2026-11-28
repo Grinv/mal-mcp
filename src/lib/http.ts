@@ -229,7 +229,8 @@ async function toHttpError(res: Response, credential?: Credential): Promise<ApiE
   return new ApiError({
     code,
     status: res.status,
-    message: `HTTP ${res.status} ${res.statusText}${logged ? `: ${logged}` : ""}`,
+    // HTTP/2 has no reason phrase: statusText is then "".
+    message: `HTTP ${[res.status, res.statusText].filter(Boolean).join(" ")}${logged ? `: ${logged}` : ""}`,
     // Only a structured reason reaches the agent; a raw body may be an HTML error page.
     ...(reason ? { upstreamReason: reason } : {}),
     ...(body?.error ? { upstreamError: body.error } : {}),

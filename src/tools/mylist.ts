@@ -8,6 +8,7 @@ import {
   MyUserInfoSchema,
   ListStatusUpdateResponseSchema,
 } from "../clients/mal.ts";
+import type { LoginState } from "../clients/malAuth.ts";
 import {
   ANIME_LIST_STATUSES,
   MANGA_LIST_STATUSES,
@@ -23,14 +24,23 @@ import type { Logger } from "../lib/logger.ts";
 import { ToolError } from "../lib/errors.ts";
 import { defineTool, registerTools } from "./spec.ts";
 
-const NEEDS_TOKEN =
-  "This tool needs a MyAnimeList login, which isn't set up yet. Register a MAL API " +
-  "app (type 'other') at https://myanimelist.net/apiconfig, set MAL_CLIENT_ID in your " +
-  "MCP client config, then run the `login_mal` tool once to authorize — it stores the " +
-  "token and refreshes it automatically afterwards. See docs/auth.md. (Alternatives: " +
-  "pre-supply the MAL_CLIENT_ID + MAL_REFRESH_TOKEN pair, or a standalone MAL_ACCESS_TOKEN " +
-  "that expires in ~30 days — used only while no token file exists yet: after MyAnimeList " +
-  "rejected a refresh token, run login_mal, or delete the file the server log names.)";
+// What to do, per reason the personal-list tools can't run (MalClient.loginState).
+const NEEDS_LOGIN: Record<Exclude<LoginState, "ready">, string> = {
+  no_client_id:
+    "This tool needs a MyAnimeList login, which needs MAL_CLIENT_ID first: register a MAL API " +
+    "app (type 'other') at https://myanimelist.net/apiconfig, set MAL_CLIENT_ID in your MCP " +
+    "client config, then run login_mal once — the token is stored and refreshed automatically " +
+    "afterwards. See docs/auth.md.",
+  not_logged_in:
+    "This tool needs a MyAnimeList login: run login_mal once — the token is stored and " +
+    "refreshed automatically afterwards. See docs/auth.md.",
+  logged_out:
+    "The saved MyAnimeList login can no longer be renewed (MyAnimeList refused its refresh " +
+    "token): run login_mal to log in again. See docs/auth.md.",
+  store_unusable:
+    "The saved MyAnimeList token file can't be read (the server log says where and why): " +
+    "run login_mal to replace it, or fix the file. See docs/auth.md.",
+};
 
 const animeListStatus = z.enum(ANIME_LIST_STATUSES).describe("List status bucket.");
 const mangaListStatus = z.enum(MANGA_LIST_STATUSES).describe("List status bucket.");
@@ -61,7 +71,8 @@ export function registerMyListTools(server: McpServer, mal: MalClient, logger: L
   // snapshot) so a token obtained via login_mal this session unlocks the tools
   // immediately.
   const requireToken = async <T>(fn: () => Promise<T>): Promise<T> => {
-    if (!mal.isConfigured()) throw new ToolError("not_configured", NEEDS_TOKEN);
+    const state = mal.loginState();
+    if (state !== "ready") throw new ToolError("not_configured", NEEDS_LOGIN[state]);
     return fn();
   };
 

@@ -6,7 +6,7 @@
 import { z } from "zod";
 import { TokenStore } from "../lib/tokenStore.ts";
 import { malApiHttpClient, formBody } from "./httpClients.ts";
-import { MalAuthManager } from "./malAuth.ts";
+import { MalAuthManager, type LoginState } from "./malAuth.ts";
 import type { HttpClient } from "../lib/http.ts";
 import type { Logger } from "../lib/logger.ts";
 import type { Config } from "../config.ts";
@@ -90,10 +90,11 @@ export class MalClient {
     this.#auth = new MalAuthManager(config, logger, store);
   }
 
-  /** Whether the personal-list tools are usable right now — a valid access
-   *  token in hand, or the means to refresh one. Computed live (not a static
-   *  config snapshot) so a token obtained via login_mal during this session, or
-   *  loaded from the token store, counts immediately. */
+  /** Whether the personal-list tools are usable right now, and if not, why. */
+  loginState(): LoginState {
+    return this.#auth.loginState();
+  }
+
   isConfigured(): boolean {
     return this.#auth.isConfigured();
   }

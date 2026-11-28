@@ -360,6 +360,16 @@ mal.test.ts's "keeps the new login")
 | the state replaced while a refresh was in flight                                       | the newer state wins; its access token answers, no second refresh                                                                                      |
 | another process saved a newer pair to the shared store                                 | adopted before refreshing, and after a dead-token verdict                                                                                              |
 
+**Login state — what the agent is told** (malAuth.ts `loginState()`, a fact;
+each reason's sentence is in tools/mylist.ts)
+
+| Personal-list tools can't run because                       | The agent is told                                            |
+| ----------------------------------------------------------- | ------------------------------------------------------------ |
+| no `MAL_CLIENT_ID`                                          | register a MAL app, set `MAL_CLIENT_ID`, run `login_mal`     |
+| `MAL_CLIENT_ID` set, no token file yet                      | run `login_mal` (never to register an app)                   |
+| the token file is emptied (a dead-token verdict emptied it) | the saved login can't be renewed: run `login_mal`            |
+| the token file can't be read or parsed                      | it can't be read (the log says why): `login_mal` replaces it |
+
 **Logs** (stderr; the logger redacts)
 
 | Case                                                                                          | Outcome                                                                                                                                           |
