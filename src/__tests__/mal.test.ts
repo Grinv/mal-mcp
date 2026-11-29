@@ -778,8 +778,8 @@ describe("token store shared by several server processes", () => {
   }
 
   // What another process writes to the store while our refresh is in flight (docs/policies.md
-  // "Token state"): a pair that works wins and answers; one that doesn't loses to ours; a file
-  // this build can't read is left alone. Either way the next call needs no further refresh.
+  // "Token state"): a pair, the newer save, wins and answers; a file this build can't read is
+  // left alone. Either way the next call needs no further refresh.
   const fresh = Date.now() + 3_600_000;
   const SAVED_MEANWHILE: { name: string; write: string; answers: string; kept: boolean }[] = [
     {
@@ -787,18 +787,6 @@ describe("token store shared by several server processes", () => {
       write: JSON.stringify({ accessToken: "A-login", refreshToken: "R-login", expiresAt: fresh }),
       answers: "new login",
       kept: true,
-    },
-    {
-      name: "a pair with no refresh token (an older build's login)",
-      write: JSON.stringify({ accessToken: "A-login", refreshToken: "", expiresAt: fresh }),
-      answers: "new login",
-      kept: true,
-    },
-    {
-      name: "a pair whose access token expired (an older build's, or garbage)",
-      write: JSON.stringify({ accessToken: "A-old", refreshToken: "R-dead", expiresAt: 0 }),
-      answers: "refreshed",
-      kept: false,
     },
     { name: "a file this build can't read", write: '{"v":99}', answers: "refreshed", kept: true },
   ];
@@ -1009,49 +997,8 @@ describe("token store shared by several server processes", () => {
     assert.equal((await client.getMyUserInfo()).name, "A-other-login");
   });
 
-  // #sync's one rule: a pair that doesn't work (an older build's, garbage) never replaces ours.
-  for (const ours of ["works", "is rejected with a 401"] as const)
-    test(`an expired pair another process saved doesn't replace ours when ours ${ours}`, async (t) => {
-      const storePath = tempStorePath("sync-worse");
-      rmSync(storePath, { force: true });
-      t.after(() => rmSync(storePath, { force: true }));
-      const fresh = Date.now() + 3_600_000;
-      new TokenStore(storePath, silentLogger()).save({
-        accessToken: "a0",
-        refreshToken: "r0",
-        expiresAt: fresh,
-      });
-      const posted: string[] = [];
-      installFetch(
-        t,
-        mockFetch((url, init) => {
-          if (url.includes("/oauth2/token")) {
-            posted.push(new URLSearchParams(String(init?.body ?? "")).get("refresh_token")!);
-            return jsonResponse({ access_token: "a1", refresh_token: "r1", expires_in: 3600 });
-          }
-          const auth = new Headers(init?.headers).get("authorization");
-          const ok = auth === "Bearer a1" || (ours === "works" && auth === "Bearer a0");
-          return ok
-            ? jsonResponse({ id: 1, name: "ours" })
-            : jsonResponse({ error: "invalid_token" }, { status: 401 });
-        }),
-      );
-      const client = new MalClient(
-        loadConfig({ MAL_CLIENT_ID: "id", HTTP_RETRIES: "0" }),
-        silentLogger(),
-        new TokenStore(storePath, silentLogger()),
-      );
-      new TokenStore(storePath, silentLogger()).save({
-        accessToken: "A-old",
-        refreshToken: "R-old",
-        expiresAt: 0,
-      });
-      assert.equal((await client.getMyUserInfo()).name, "ours");
-      assert.deepEqual(posted, ours === "works" ? [] : ["r0"], "refreshed with ours, if at all");
-    });
-
-  // A refusal while another process saved a pair that doesn't work yet: it isn't ours to wipe.
-  test("a refused refresh keeps a pair another process saved meanwhile, and the next call refreshes it", async (t) => {
+  // A refusal while another process saved a pair: the newer save answers, and isn't wiped.
+  test("a refused refresh takes the pair another process saved meanwhile", async (t) => {
     const storePath = tempStorePath("refused-theirs");
     rmSync(storePath, { force: true });
     t.after(() => rmSync(storePath, { force: true }));
@@ -1060,21 +1007,24 @@ describe("token store shared by several server processes", () => {
       refreshToken: "r0",
       expiresAt: 0,
     });
-    const theirs = { accessToken: "A-theirs", refreshToken: "R-theirs", expiresAt: 0 };
+    const theirs = {
+      accessToken: "A-theirs",
+      refreshToken: "R-theirs",
+      expiresAt: Date.now() + 3_600_000,
+    };
     const posted: string[] = [];
     installFetch(
       t,
       mockFetch((url, init) => {
         if (url.includes("/oauth2/token")) {
-          const sent = new URLSearchParams(String(init?.body ?? "")).get("refresh_token")!;
-          posted.push(sent);
-          if (sent === "r0") {
-            new TokenStore(storePath, silentLogger()).save(theirs);
-            return jsonResponse({ error: "invalid_grant" }, { status: 400 });
-          }
-          return jsonResponse({ access_token: "a2", refresh_token: "r2", expires_in: 3600 });
+          posted.push(new URLSearchParams(String(init?.body ?? "")).get("refresh_token")!);
+          new TokenStore(storePath, silentLogger()).save(theirs);
+          return jsonResponse({ error: "invalid_grant" }, { status: 400 });
         }
-        return jsonResponse({ id: 1, name: "theirs, refreshed" });
+        const auth = new Headers(init?.headers).get("authorization");
+        return auth === "Bearer A-theirs"
+          ? jsonResponse({ id: 1, name: "theirs" })
+          : jsonResponse({ error: "invalid_token" }, { status: 401 });
       }),
     );
     const client = new MalClient(
@@ -1082,24 +1032,24 @@ describe("token store shared by several server processes", () => {
       silentLogger(),
       new TokenStore(storePath, silentLogger()),
     );
-    await assert.rejects(client.getMyUserInfo());
+    assert.equal((await client.getMyUserInfo()).name, "theirs");
+    assert.deepEqual(posted, ["r0"]);
     assert.equal(
       (JSON.parse(readFileSync(storePath, "utf8")) as TokenState).refreshToken,
       "R-theirs",
     );
-    assert.equal((await client.getMyUserInfo()).name, "theirs, refreshed");
-    assert.deepEqual(posted, ["r0", "R-theirs"]);
   });
 
-  // While a refresh is in flight, a call reading the store must not swap #state under it.
-  test("a call during a refresh doesn't swap in a pair another process saved", async (t) => {
+  // A call that reads the store while a refresh is in flight takes the newer save; the refresh
+  // then sees its state replaced and answers with it, without saving over it.
+  test("a login another process saved, read by a call during a refresh, wins over that refresh", async (t) => {
     const storePath = tempStorePath("sync-during-refresh");
     rmSync(storePath, { force: true });
     t.after(() => rmSync(storePath, { force: true }));
     new TokenStore(storePath, silentLogger()).save({
       accessToken: "a0",
       refreshToken: "r0",
-      expiresAt: Date.now() + 3_600_000, // looks fresh; its 401 starts the refresh (withAuth's one retry)
+      expiresAt: 0,
     });
     const { promise: release, resolve: answer } = Promise.withResolvers<void>();
     const { promise: posted, resolve: onPost } = Promise.withResolvers<void>();
@@ -1112,8 +1062,8 @@ describe("token store shared by several server processes", () => {
           return jsonResponse({ access_token: "a1", refresh_token: "r1", expires_in: 3600 });
         }
         const auth = new Headers(init?.headers).get("authorization");
-        return auth === "Bearer a1"
-          ? jsonResponse({ id: 1, name: "refreshed" })
+        return auth === "Bearer A-login"
+          ? jsonResponse({ id: 1, name: "the login" })
           : jsonResponse({ error: "invalid_token" }, { status: 401 });
       }),
     );
@@ -1125,14 +1075,85 @@ describe("token store shared by several server processes", () => {
     const call = client.getMyUserInfo();
     await posted;
     new TokenStore(storePath, silentLogger()).save({
-      accessToken: "A-old",
-      refreshToken: "R-old",
+      accessToken: "A-login",
+      refreshToken: "R-login",
+      expiresAt: Date.now() + 3_600_000,
+    });
+    assert.equal(client.loginState(), "ready"); // another tool call's guard reads the store
+    answer();
+    assert.equal((await call).name, "the login");
+    assert.equal(
+      (JSON.parse(readFileSync(storePath, "utf8")) as TokenState).refreshToken,
+      "R-login",
+    );
+  });
+
+  // The newer save wins also when it has aged in the file (and over env tokens, whose expiry is
+  // unknown): it is refreshed, never overwritten by our older login.
+  test("a login another process saved that aged in the file is taken over and refreshed", async (t) => {
+    const storePath = tempStorePath("aged-login");
+    rmSync(storePath, { force: true });
+    t.after(() => rmSync(storePath, { force: true }));
+    const posted: string[] = [];
+    installFetch(
+      t,
+      mockFetch((url, init) => {
+        if (url.includes("/oauth2/token")) {
+          posted.push(new URLSearchParams(String(init?.body ?? "")).get("refresh_token")!);
+          return jsonResponse({
+            access_token: "A-login-2",
+            refresh_token: "R-login-2",
+            expires_in: 3600,
+          });
+        }
+        const auth = new Headers(init?.headers).get("authorization");
+        return jsonResponse({ id: 1, name: auth === "Bearer A-login-2" ? "the login" : "env" });
+      }),
+    );
+    const client = new MalClient(
+      loadConfig({ MAL_CLIENT_ID: "id", MAL_ACCESS_TOKEN: "A-env", MAL_REFRESH_TOKEN: "R-env" }),
+      silentLogger(),
+      new TokenStore(storePath, silentLogger()),
+    );
+    assert.equal((await client.getMyUserInfo()).name, "env");
+    new TokenStore(storePath, silentLogger()).save({
+      accessToken: "A-login",
+      refreshToken: "R-login",
+      expiresAt: 0, // saved long ago, by another process's login_mal
+    });
+    assert.equal((await client.getMyUserInfo()).name, "the login");
+    assert.deepEqual(posted, ["R-login"]);
+  });
+
+  // Not a logout: a running server keeps its cached pair and writes it back on its next refresh.
+  test("deleting the store file while a server runs doesn't log it out", async (t) => {
+    const storePath = tempStorePath("deleted-store");
+    rmSync(storePath, { force: true });
+    t.after(() => rmSync(storePath, { force: true }));
+    new TokenStore(storePath, silentLogger()).save({
+      accessToken: "a0",
+      refreshToken: "r0",
       expiresAt: 0,
     });
-    client.loginState(); // another tool call's guard, mid-refresh
-    answer();
-    assert.equal((await call).name, "refreshed");
-    assert.equal((JSON.parse(readFileSync(storePath, "utf8")) as TokenState).refreshToken, "r1");
+    let n = 0;
+    installFetch(
+      t,
+      mockFetch((url) => {
+        if (!url.includes("/oauth2/token")) return jsonResponse({ id: 1, name: "tester" });
+        n += 1; // expires_in 1: past the refresh skew at once, so each call refreshes
+        return jsonResponse({ access_token: `a${n}`, refresh_token: `r${n}`, expires_in: 1 });
+      }),
+    );
+    const client = new MalClient(
+      loadConfig({ MAL_CLIENT_ID: "id", HTTP_RETRIES: "0" }),
+      silentLogger(),
+      new TokenStore(storePath, silentLogger()),
+    );
+    await client.getMyUserInfo();
+    rmSync(storePath);
+    assert.equal(client.loginState(), "ready");
+    await client.getMyUserInfo();
+    assert.equal((JSON.parse(readFileSync(storePath, "utf8")) as TokenState).refreshToken, "r2");
   });
 
   test("a process that starts with an outdated token takes over the one another process saved", async (t) => {

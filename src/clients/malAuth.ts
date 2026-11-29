@@ -160,7 +160,7 @@ export class MalAuthManager {
    *  counts immediately. */
   loginState(): LoginState {
     const stored = this.#store?.load();
-    this.#syncIdle(stored);
+    this.#sync(stored);
     if (this.#state.accessToken || this.#canRefresh()) return "ready";
     if (!this.#auth.clientId) return "no_client_id";
     if (stored === "unusable") return "store_unusable";
@@ -186,30 +186,21 @@ export class MalAuthManager {
     return isFresh(this.#state);
   }
 
-  /** How usable a pair is: it works now (2) > it can be refreshed (1) > neither (0). */
-  #usability(state: TokenState): number {
-    if (isFresh(state)) return 2;
-    return this.#auth.clientId && state.refreshToken ? 1 : 0;
-  }
-
-  /** Take over a pair another server process wrote to the shared store since we last read or
-   *  wrote it, when it is at least as usable as `mine` (a tie goes to the store: the newer save).
-   *  The one rule for every read of the store: a pair that doesn't work never replaces one that
-   *  does. Returns whether #state was replaced. */
-  #sync(stored = this.#store?.load(), mine = this.#state): boolean {
-    // An emptied store (a dead verdict) is nothing to take over.
+  /** Take over the pair another server process saved since we last read or wrote the store:
+   *  the newer save wins. Every save is a pair that works (a login or refresh, both issued for
+   *  30 days) or an emptied store (a dead verdict, nothing to take over), so the newer save is
+   *  the one to use; a pair that went stale in the file is still the newest, and gets refreshed.
+   *  Returns whether #state was replaced. */
+  #sync(stored: ReturnType<TokenStore["load"]>): boolean {
     if (typeof stored !== "object" || !stored.accessToken) return false;
     if (stored.accessToken === this.#storeAccessToken) return false;
-    this.#storeAccessToken = stored.accessToken; // seen: a worse pair isn't weighed again
-    if (this.#usability(stored) < this.#usability(mine)) return false;
     this.#state = stored;
+    this.#storeAccessToken = stored.accessToken;
     return true;
   }
 
-  /** #sync() from a call, not from the refresh: while one is in flight, only it reads the store
-   *  (the calls wait on it), so #state doesn't change under it. */
-  #syncIdle(stored?: ReturnType<TokenStore["load"]>): void {
-    if (!this.#refreshing) this.#sync(stored);
+  #syncStore(): boolean {
+    return this.#sync(this.#store?.load());
   }
 
   /** Save the token state; returns why it failed. Never throws: a failed write must not turn a
@@ -250,7 +241,7 @@ export class MalAuthManager {
         // Another call, or another process, may already have refreshed while this request was in
         // flight (the single-flight in #refresh() only coalesces *overlapping* refreshes): retry
         // with whatever token is current before spending another round trip.
-        this.#syncIdle();
+        this.#syncStore();
         const current = this.#state.accessToken;
         if (current && current !== token) return await fn(current);
         if (this.#canRefresh()) {
@@ -263,7 +254,7 @@ export class MalAuthManager {
   }
 
   async #ensureAccessToken(): Promise<string> {
-    this.#syncIdle();
+    this.#syncStore();
     if (this.#hasFreshAccessToken()) return this.#state.accessToken;
     if (this.#canRefresh()) return this.#refresh();
     if (this.#state.accessToken) return this.#state.accessToken;
@@ -291,7 +282,7 @@ export class MalAuthManager {
 
   async #doRefresh(): Promise<string> {
     // Another process sharing the store may have refreshed already; its token is as good as ours.
-    if (this.#sync() && this.#hasFreshAccessToken()) return this.#state.accessToken;
+    if (this.#syncStore() && this.#hasFreshAccessToken()) return this.#state.accessToken;
     const refreshToken = this.#refreshToken();
     // A different #state object later means a login landed meanwhile (checked below).
     const before = this.#state;
@@ -317,33 +308,30 @@ export class MalAuthManager {
       if (!(err instanceof ApiError)) throw err;
       outcome = { err };
     }
-    // A login that finished while this request was in flight already replaced the token it sent:
-    // that state is newer (possibly another account's), so its access token answers, whatever
-    // became of this refresh (never empty: the token schema requires one). Nothing else replaces
-    // #state meanwhile (calls don't sync during a refresh, #syncIdle); a pair another process
-    // saved is settled below, against the file.
+    // A newer state replaced the one this request sent while it was in flight — a login here, or
+    // a pair another process saved that a call read meanwhile — so it wins and answers, whatever
+    // became of this refresh (possibly another account's; never empty: logins and #sync only
+    // ever set a pair with an access token).
     if (this.#state !== before) return this.#state.accessToken;
     if ("err" in outcome) return this.#refreshFailed(outcome.err, refreshToken);
     // Compare before writing: another process may have saved a newer pair while this request was
     // in flight — its refresh of the same login (MAL accepts both), or a login, maybe another
-    // account. By #sync's rule against the pair we were just issued (which works): one that works
-    // wins and answers this call, as an in-process login does — saving ours over it would undo
-    // that login for every process; one that doesn't loses to ours. Optimistic, not atomic (fs
+    // account. The newer save wins (#sync) and answers this call, as an in-process login does:
+    // saving ours over it would undo that login for every process. Optimistic, not atomic (fs
     // has no compare-and-swap, Node no cross-process lock); the window is this read to the save.
-    const mine = {
-      accessToken: outcome.res.access_token,
-      refreshToken: outcome.res.refresh_token,
-      expiresAt: Date.now() + outcome.res.expires_in * 1000,
-    };
     const stored = this.#store?.load();
-    if (this.#sync(stored, mine)) {
+    if (this.#sync(stored)) {
       this.#logger.info(
         "another server process saved a MyAnimeList token pair during this refresh (its refresh, " +
           "or a new login); using that one",
       );
       return this.#state.accessToken;
     }
-    this.#state = mine;
+    this.#state = {
+      accessToken: outcome.res.access_token,
+      refreshToken: outcome.res.refresh_token,
+      expiresAt: Date.now() + outcome.res.expires_in * 1000,
+    };
     this.#savePair({ stored });
     this.#logger.info("refreshed MyAnimeList access token");
     return this.#state.accessToken;
@@ -359,12 +347,10 @@ export class MalAuthManager {
     if (!refused) throw err;
     // A refresh token another process used a moment earlier may be refused (OAuth lets a server
     // revoke a used one; MAL doesn't today, checked live, but nothing promises it); and one
-    // using the right Client ID may have logged in since. Any pair saved meanwhile beats our
-    // refused one: if it works, carry on with it; if not (this build never saves such a pair), it
-    // is kept, not wiped — it isn't ours — and the next call refreshes it.
+    // using the right Client ID may have logged in since. A pair saved meanwhile is the newer save
+    // (#sync): carry on with it. Only a store that still holds the refused pair is wiped below.
     const stored = this.#store?.load();
-    const theirs = this.#sync(stored, NO_TOKENS);
-    if (theirs && this.#hasFreshAccessToken()) return this.#state.accessToken;
+    if (this.#sync(stored)) return this.#state.accessToken;
     if (refused === "other_client") {
       this.#logger.warn(
         `MyAnimeList refused the refresh token for this MAL_CLIENT_ID: ${err.message}`,
@@ -375,11 +361,8 @@ export class MalAuthManager {
     // of replaying this exchange against MAL every time (nothing re-supplies it, not even a
     // restart: the emptied store owns the tokens, see the constructor; #refreshToken reads only
     // the state). Logged: it ends the login, and where the refused login may still be found.
-    let failure: string | undefined;
-    if (!theirs) {
-      this.#state = NO_TOKENS;
-      failure = this.#persist({ stored });
-    }
+    this.#state = NO_TOKENS;
+    const failure = this.#persist({ stored });
     // The env tokens are named only when they are the refused login: a restart with no token file
     // seeds from them again. (An env access token goes with it: same login, and it would read as
     // ready.)
@@ -389,18 +372,15 @@ export class MalAuthManager {
             " and ",
           )
         : undefined;
-    const where = theirs
-      ? `kept the pair another server process saved to ${this.#store?.path} meanwhile; the next ` +
-        "call refreshes it"
-      : !this.#store
-        ? `nothing is stored${env ? `, so a restart seeds from ${env} again: remove it` : ""}`
-        : stored === "unusable"
-          ? `left ${this.#store.path} as it is (${UNUSABLE_STORE})`
-          : failure
-            ? `could not save that to ${this.#store.path} (${failure}), so a restart may send the ` +
-              `refused token again: remove it from that file (if it still holds it)` +
-              (env ? ` and from ${env}` : "")
-            : `cleared ${this.#store.path}`;
+    const where = !this.#store
+      ? `nothing is stored${env ? `, so a restart seeds from ${env} again: remove it` : ""}`
+      : stored === "unusable"
+        ? `left ${this.#store.path} as it is (${UNUSABLE_STORE})`
+        : failure
+          ? `could not save that to ${this.#store.path} (${failure}), so a restart may send the ` +
+            `refused token again: remove it from that file (if it still holds it)` +
+            (env ? ` and from ${env}` : "")
+          : `cleared ${this.#store.path}`;
     this.#logger.warn(
       `MyAnimeList rejected the refresh token (${err.message}); ${where}. Run login_mal.`,
     );
