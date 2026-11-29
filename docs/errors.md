@@ -118,8 +118,8 @@ cached copy. Its pending Tenrai reads are aborted — a read other calls are
 still waiting on (a cached read in flight) only once the last of them cancels
 — and its place in the rate-limit queue is given up unused. A cancel never
 abandons a request that changes state (a token refresh, a login exchange, a
-list update): aborting one could lose state the server already committed (MAL
-rotates the refresh token on every refresh). A timeout still ends any request,
+list update): aborting one could lose state the server already committed (every
+refresh issues a new token pair). A timeout still ends any request,
 so token requests wait 60 s rather than the usual `HTTP_TIMEOUT_MS`. A state-changing request whose call was cancelled before it was sent
 (including a retry) isn't sent at all.
 

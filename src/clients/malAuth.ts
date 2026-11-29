@@ -28,10 +28,12 @@ const REFRESH_SKEW_MS = 60_000;
 // the port and the PKCE verifier back the same session rather than at process exit.
 const LOGIN_TTL_MS = 10 * 60_000;
 
+// MAL always sends all three (live, logins and refreshes): one missing is a bad_response, never a
+// pair that can't be refreshed or reads as expired (AGENTS.md "Unreadable response").
 const TokenResponseSchema = z.looseObject({
-  access_token: z.string(),
-  refresh_token: z.string().optional(),
-  expires_in: z.number().optional(),
+  access_token: z.string().min(1),
+  refresh_token: z.string().min(1),
+  expires_in: z.number().positive(),
 });
 
 function errMsg(err: unknown): string {
@@ -78,7 +80,7 @@ export class MalAuthManager {
   #state: TokenState;
   // The access token the store held when we last read or wrote it. Several server processes (one
   // per MCP client) can share one token file; a different value there means another process has
-  // saved since (a refresh, or a login — also one MAL gave no refresh token), and ours is older.
+  // saved since (its refresh, or a new login), and ours is older.
   #storeAccessToken: string | undefined;
   // Single-flight: dedupe concurrent refreshes so parallel 401s don't each spend
   // the (rotating) refresh token and clobber each other.
@@ -109,11 +111,12 @@ export class MalAuthManager {
     this.#oauthPort = config.oauthPort;
 
     secret(this.#auth.clientId, this.#auth.accessToken, this.#auth.refreshToken);
-    // The env tokens only start a store that doesn't exist yet. A refresh token is rotating: MAL
-    // replaces it on first use, so the env copy is spent from then on, and the store owns the
-    // tokens — also once it is empty ("logged out" after a rejected refresh) or unusable (a file
-    // this build can't read): reading the env again then would replay a token MAL already spent
-    // or rejected, and the next save would overwrite a file another build can still read.
+    // The env tokens only start a store that doesn't exist yet. Every refresh issues a new pair, so
+    // from then on the store holds the newest login and the env an older one (MAL doesn't revoke
+    // it today, but may). The store owns the tokens — also once it is empty ("logged out" after
+    // a rejected refresh) or unusable (a file this build can't read): reading the env again then
+    // would replay a token MAL rejected, and the next save would overwrite a file another build
+    // can still read.
     const loaded = store?.load();
     const stored = loaded === "unusable" ? undefined : loaded;
     this.#storeAccessToken = stored?.accessToken;
@@ -167,9 +170,9 @@ export class MalAuthManager {
     return Boolean(this.#auth.clientId && this.#refreshToken());
   }
 
-  /** The state's refresh token, never the env one: a login without a refresh token (or a token
-   *  MAL rejected, cleared from the state) must not fall back to an env copy MAL already spent
-   *  or rejected. The env token only seeds #state at start. */
+  /** The state's refresh token, never the env one: a token MAL rejected, cleared from the state,
+   *  must not fall back to an env copy that is older or rejected too. The env token only seeds
+   *  #state at start. */
   #refreshToken(): string | undefined {
     return this.#state.refreshToken || undefined;
   }
@@ -192,8 +195,12 @@ export class MalAuthManager {
   /** Save the token state; returns why it failed. Never throws: a failed write must not turn a
    *  successful refresh or login into an error (the tokens are valid and in memory). What a
    *  failure means depends on what was saved, so the caller words it. */
-  #persist(): string | undefined {
+  #persist({ login = false } = {}): string | undefined {
     if (!this.#store) return undefined;
+    // A file this build can't read may be another build's live tokens: only a login replaces it.
+    if (!login && this.#store.load() === "unusable") {
+      return "this build can't read the file there, and only login_mal replaces it";
+    }
     try {
       this.#store.save(this.#state);
       this.#storeAccessToken = this.#state.accessToken;
@@ -205,8 +212,8 @@ export class MalAuthManager {
 
   /** Save a working pair. A failure is logged and returned for login to show: the tokens work
    *  for now, but won't survive a restart. */
-  #savePair(): string | undefined {
-    const failure = this.#persist();
+  #savePair(opts?: { login: boolean }): string | undefined {
+    const failure = this.#persist(opts);
     if (!failure) return undefined;
     const warning =
       `Could not save the MyAnimeList token to ${this.#store?.path} (${failure}); ` +
@@ -305,28 +312,20 @@ export class MalAuthManager {
     // in flight — a login (maybe another account), an older build's refresh. That pair wins:
     // saving ours over it would undo that login for every process. Optimistic, not atomic (fs
     // has no compare-and-swap, Node no cross-process lock); the window is this read to the save.
-    // Kept even if its access token is stale: a 401 on it refreshes with its own refresh token.
-    const stored = this.#store?.load();
-    if (this.#adoptStoreUpdate(stored)) {
+    // (Most often a sibling process that refreshed the same login at the same time: MAL accepts
+    // both, and either pair works.)
+    if (this.#adoptStoreUpdate()) {
       this.#logger.info(
-        "another server process saved a MyAnimeList login while this one refreshed; using that " +
-          "login (it may be another account)",
+        "kept the MyAnimeList token pair another server process saved during this refresh " +
+          "(its refresh, or a new login)",
       );
       return this.#state.accessToken;
     }
     this.#state = {
       accessToken: outcome.res.access_token,
-      refreshToken: outcome.res.refresh_token ?? refreshToken,
-      expiresAt: Date.now() + (outcome.res.expires_in ?? 0) * 1000,
+      refreshToken: outcome.res.refresh_token,
+      expiresAt: Date.now() + outcome.res.expires_in * 1000,
     };
-    // A file this build can't read may be another build's live tokens: only a login replaces it.
-    if (stored === "unusable") {
-      this.#logger.warn(
-        `refreshed the MyAnimeList token but left ${this.#store?.path} as it is (this build can't ` +
-          "read it); the new token works until the server restarts",
-      );
-      return this.#state.accessToken;
-    }
     this.#savePair();
     this.#logger.info("refreshed MyAnimeList access token");
     return this.#state.accessToken;
@@ -557,10 +556,10 @@ export class MalAuthManager {
     secret(res.access_token, res.refresh_token);
     this.#state = {
       accessToken: res.access_token,
-      refreshToken: res.refresh_token ?? "",
-      expiresAt: Date.now() + (res.expires_in ?? 0) * 1000,
+      refreshToken: res.refresh_token,
+      expiresAt: Date.now() + res.expires_in * 1000,
     };
-    const warning = this.#savePair();
+    const warning = this.#savePair({ login: true });
     // A newer login_mal may have started while this exchange was in flight. The token is good
     // either way, but that login's listener and verifier are not ours to close.
     if (this.#pendingLogin === pending) this.#abandonPendingLogin();

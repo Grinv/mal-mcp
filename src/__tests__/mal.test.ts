@@ -416,8 +416,7 @@ describe("login", { timeout: 10_000 }, () => {
 
   // A refresh token rejected while a login finished meanwhile must not erase the new login.
   // The race's other two sides: a refresh that *succeeds* late must not overwrite the login, and
-  // "replaced meanwhile" is decided by state identity — a token comparison would fall back to the
-  // env MAL_REFRESH_TOKEN and wipe a login whose token response carried no refresh token.
+  // "replaced meanwhile" is decided by state identity, not by comparing tokens.
   async function raceLogin(
     t: TestContext,
     opts: { refreshReply: () => Response; loginReply: object; env: Record<string, string> },
@@ -472,27 +471,17 @@ describe("login", { timeout: 10_000 }, () => {
     assert.equal(persisted.refreshToken, "R2");
   });
 
-  // The replaced state's access token is used — even with no expiry given — rather than another
-  // refresh, which (before #state was the only source) re-sent the env token MAL had just rejected.
+  // The replaced state's access token is used rather than another refresh, which (before #state
+  // was the only source) re-sent the env token MAL had just rejected.
   test("a rejected refresh after a login answers with the login's token, without refreshing again", async (t) => {
     const { result, refreshPosts, persisted } = await raceLogin(t, {
       env: { MAL_REFRESH_TOKEN: "R1" },
       refreshReply: () => jsonResponse({ error: "invalid_grant" }, { status: 400 }),
-      loginReply: { access_token: "A2" },
+      loginReply: { access_token: "A2", refresh_token: "R2", expires_in: 3600 },
     });
     assert.deepEqual(result, { id: 1, name: "me" });
     assert.equal(refreshPosts, 1);
     assert.equal(persisted.accessToken, "A2");
-  });
-
-  test("a rejected refresh keeps a login that stored no refresh token", async (t) => {
-    const { client, persisted } = await raceLogin(t, {
-      env: { MAL_REFRESH_TOKEN: "R1" },
-      refreshReply: () => jsonResponse({ error: "invalid_grant" }, { status: 400 }),
-      loginReply: { access_token: "A2", expires_in: 3600 },
-    });
-    assert.equal(persisted.accessToken, "A2");
-    assert.equal(client.loginState(), "ready");
   });
 
   // Whatever the refresh's outcome: a refused token (dead, or another Client ID's), a rejected
@@ -719,8 +708,8 @@ test("an already-cancelled call starts no refresh", async (t) => {
   assert.equal(tokenPosts, 0);
 });
 
-// The env refresh token only seeds the state at start: a login that stored no refresh token must
-// not fall back to it later (it is spent or rejected), so an expired login needs a new login.
+// The env refresh token only seeds the state at start: a stored pair with no refresh token (an
+// older build saved logins like that) must not fall back to it later, so it needs a new login.
 test("a login without a refresh token never refreshes with the env one", async (t) => {
   const storePath = tempStorePath("login-no-refresh");
   rmSync(storePath, { force: true });
@@ -803,17 +792,8 @@ describe("token store shared by several server processes", () => {
       answers: "new login",
     },
     {
-      name: "a login whose access token reads as expired (no expires_in)",
+      name: "a pair whose access token reads as expired",
       write: JSON.stringify({ accessToken: "A-login", refreshToken: "R-login", expiresAt: 0 }),
-      answers: "new login",
-    },
-    {
-      name: "a login MAL gave no refresh token",
-      write: JSON.stringify({
-        accessToken: "A-login",
-        refreshToken: "",
-        expiresAt: Date.now() + 3_600_000,
-      }),
       answers: "new login",
     },
     { name: "a file this build can't read", write: '{"v":99}', answers: "refreshed" },
@@ -850,6 +830,63 @@ describe("token store shared by several server processes", () => {
       assert.equal(readFileSync(storePath, "utf8"), row.write, "not overwritten");
     });
   }
+
+  test("a dead-token verdict leaves a file this build can't read as it is", async (t) => {
+    const storePath = tempStorePath("dead-unusable");
+    rmSync(storePath, { force: true });
+    t.after(() => rmSync(storePath, { force: true }));
+    new TokenStore(storePath, silentLogger()).save({
+      accessToken: "a0",
+      refreshToken: "r0",
+      expiresAt: 0,
+    });
+    installFetch(
+      t,
+      mockFetch(() => {
+        writeFileSync(storePath, '{"v":99}'); // another build, mid-refresh
+        return jsonResponse({ error: "invalid_grant" }, { status: 400 });
+      }),
+    );
+    const client = new MalClient(
+      loadConfig({ MAL_CLIENT_ID: "id", HTTP_RETRIES: "0" }),
+      silentLogger(),
+      new TokenStore(storePath, silentLogger()),
+    );
+    await assert.rejects(
+      client.getMyUserInfo(),
+      (e: ApiError) => e.hint === "refresh_token_rejected",
+    );
+    assert.equal(readFileSync(storePath, "utf8"), '{"v":99}');
+  });
+
+  // MAL always sends both (live): a reply without one is unreadable, and the stored pair is kept.
+  for (const missing of ["refresh_token", "expires_in"] as const)
+    test(`a token response missing ${missing} is a bad_response that keeps the stored pair`, async (t) => {
+      const storePath = tempStorePath("missing-field");
+      rmSync(storePath, { force: true });
+      t.after(() => rmSync(storePath, { force: true }));
+      const store = new TokenStore(storePath, silentLogger());
+      store.save({ accessToken: "a0", refreshToken: "r0", expiresAt: 0 });
+      const reply: Record<string, unknown> = {
+        access_token: "a1",
+        refresh_token: "r1",
+        expires_in: 3600,
+      };
+      delete reply[missing];
+      installFetch(
+        t,
+        mockFetch((url) =>
+          jsonResponse(url.includes("/oauth2/token") ? reply : { id: 1, name: "tester" }),
+        ),
+      );
+      const client = new MalClient(
+        loadConfig({ MAL_CLIENT_ID: "id", HTTP_RETRIES: "0" }),
+        silentLogger(),
+        store,
+      );
+      await assert.rejects(client.getMyUserInfo(), (e: ApiError) => e.code === "bad_response");
+      assert.equal((JSON.parse(readFileSync(storePath, "utf8")) as TokenState).refreshToken, "r0");
+    });
 
   // Two processes refreshing at the same moment: no lock (Node has no cross-process one), so the
   // second's spent token is refused and it adopts the first's pair — one extra request, both
@@ -895,27 +932,33 @@ describe("token store shared by several server processes", () => {
       expiresAt: 0,
     });
     const endpoint = rotatingTokenEndpoint();
+    const { promise: refusalHandled, resolve: refusalDone } = Promise.withResolvers<void>();
     installFetch(
       t,
       mockFetch(async (url, init) => {
         if (!url.includes("/oauth2/token")) return jsonResponse({ id: 1, name: "tester" });
         const res = endpoint.handler(String(init?.body ?? ""));
-        await new Promise((r) => setTimeout(r, res.ok ? 60 : 5)); // the refusal comes back first
+        if (res.ok) await refusalHandled; // the success is held until the refusal is handled
         return res;
       }),
     );
     const config = loadConfig({ MAL_CLIENT_ID: "id", HTTP_RETRIES: "0" });
     const proc = () =>
       new MalClient(config, silentLogger(), new TokenStore(storePath, silentLogger()));
-    const b = proc();
-    const [a, bFirst] = await Promise.allSettled([proc().getMyUserInfo(), b.getMyUserInfo()]);
-    assert.equal(a.status === "fulfilled" && a.value.name, "tester");
+    const procs = [proc(), proc()];
+    const calls = procs.map((p) => p.getMyUserInfo());
+    for (const c of calls) c.catch(() => refusalDone()); // whichever MAL refused
+    const results = await Promise.allSettled(calls);
+    const failed = results.findIndex((r) => r.status === "rejected");
+    const ok = results[1 - failed];
+    assert.equal(ok?.status === "fulfilled" && ok.value.name, "tester");
+    const refusal = results[failed];
     assert.equal(
-      bFirst.status === "rejected" && (bFirst.reason as ApiError).hint,
+      refusal?.status === "rejected" && (refusal.reason as ApiError).hint,
       "refresh_token_rejected",
     );
     assert.equal((JSON.parse(readFileSync(storePath, "utf8")) as TokenState).refreshToken, "r1");
-    assert.equal((await b.getMyUserInfo()).name, "tester", "the next call takes over r1");
+    assert.equal((await procs[failed]!.getMyUserInfo()).name, "tester", "the next call takes r1");
     assert.deepEqual(endpoint.posted, ["r0", "r0"]);
   });
 
@@ -1026,34 +1069,6 @@ test("a rejected env refresh token isn't replayed against MAL on every call", as
   await assert.rejects(() => client.getMyUserInfo());
   assert.equal(refreshCalls, 1);
   assert.notEqual(client.loginState(), "ready");
-});
-
-test("a refresh response without a refresh_token keeps the one we have", async (t) => {
-  // The token comes from the store, not the env, so losing it can't be masked by the env copy.
-  const storePath = tempStorePath("keep-refresh");
-  const store = new TokenStore(storePath, silentLogger());
-  store.save({ accessToken: "a0", refreshToken: "keep-me", expiresAt: 0 });
-  t.after(() => rmSync(storePath, { force: true }));
-  const bodies: string[] = [];
-  let calls = 0;
-  installFetch(
-    t,
-    mockFetch((url, init) => {
-      if (url.includes("/oauth2/token")) {
-        bodies.push(String(init?.body ?? ""));
-        calls += 1;
-        // Already expired on arrival, so the next call has to refresh again.
-        return jsonResponse({ access_token: `a${calls}`, expires_in: 0 });
-      }
-      return jsonResponse({ id: 1, name: "tester" });
-    }),
-  );
-  const client = new MalClient(loadConfig({ MAL_CLIENT_ID: "id" }), silentLogger(), store);
-  await client.getMyUserInfo();
-  await client.getMyUserInfo();
-  assert.equal(bodies.length, 2);
-  assert.match(bodies[1]!, /refresh_token=keep-me/);
-  assert.equal((JSON.parse(readFileSync(storePath, "utf8")) as TokenState).refreshToken, "keep-me");
 });
 
 test("a 401 that lands after another call already refreshed reuses that token", async (t) => {
