@@ -788,6 +788,76 @@ describe("token store shared by several server processes", () => {
     return { storePath, endpoint, client };
   }
 
+  // Compare before writing: a login another process saved while our refresh was in flight wins,
+  // instead of being overwritten by our refreshed (older) login.
+  test("a refresh doesn't save over a login another process saved meanwhile", async (t) => {
+    const storePath = tempStorePath("cas-login");
+    rmSync(storePath, { force: true });
+    t.after(() => rmSync(storePath, { force: true }));
+    new TokenStore(storePath, silentLogger()).save({
+      accessToken: "a0",
+      refreshToken: "r0",
+      expiresAt: 0,
+    });
+    installFetch(
+      t,
+      mockFetch((url, init) => {
+        if (url.includes("/oauth2/token")) {
+          // While this refresh is in flight, another process completes login_mal.
+          new TokenStore(storePath, silentLogger()).save({
+            accessToken: "A-login",
+            refreshToken: "R-login",
+            expiresAt: Date.now() + 3_600_000,
+          });
+          return jsonResponse({ access_token: "a1", refresh_token: "r1", expires_in: 3600 });
+        }
+        const auth = new Headers(init?.headers).get("authorization");
+        return auth === "Bearer A-login"
+          ? jsonResponse({ id: 1, name: "new login" })
+          : jsonResponse({ error: "invalid_token" }, { status: 401 });
+      }),
+    );
+    const client = new MalClient(
+      loadConfig({ MAL_CLIENT_ID: "id", HTTP_RETRIES: "0" }),
+      silentLogger(),
+      new TokenStore(storePath, silentLogger()),
+    );
+    assert.equal((await client.getMyUserInfo()).name, "new login", "answered with the login");
+    const saved = JSON.parse(readFileSync(storePath, "utf8")) as TokenState;
+    assert.equal(saved.refreshToken, "R-login", "not overwritten");
+  });
+
+  // Two processes refreshing at the same moment: no lock (Node has no cross-process one), so the
+  // second's spent token is refused and it adopts the first's pair — one extra request, both
+  // calls answered, nothing lost.
+  test("two processes refreshing at once both answer, and the shared pair survives", async (t) => {
+    const storePath = tempStorePath("shared-at-once");
+    rmSync(storePath, { force: true });
+    t.after(() => rmSync(storePath, { force: true }));
+    new TokenStore(storePath, silentLogger()).save({
+      accessToken: "a0",
+      refreshToken: "r0",
+      expiresAt: 0,
+    });
+    const endpoint = rotatingTokenEndpoint();
+    installFetch(
+      t,
+      mockFetch(async (url, init) => {
+        if (!url.includes("/oauth2/token")) return jsonResponse({ id: 1, name: "tester" });
+        await new Promise((r) => setTimeout(r, 30)); // slow enough for the two to overlap
+        return endpoint.handler(String(init?.body ?? ""));
+      }),
+    );
+    const config = loadConfig({ MAL_CLIENT_ID: "id", HTTP_RETRIES: "0" });
+    const proc = () =>
+      new MalClient(config, silentLogger(), new TokenStore(storePath, silentLogger()));
+    const [a, b] = await Promise.all([proc().getMyUserInfo(), proc().getMyUserInfo()]);
+    assert.equal(a.name, "tester");
+    assert.equal(b.name, "tester");
+    assert.deepEqual(endpoint.posted, ["r0", "r0"], "the second's spent token is refused once");
+    assert.equal((JSON.parse(readFileSync(storePath, "utf8")) as TokenState).refreshToken, "r1");
+  });
+
   test("a process that starts with an outdated token takes over the one another process saved", async (t) => {
     const { storePath, endpoint, client } = sharedSetup(t, "shared-adopt");
     const a = client();

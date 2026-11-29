@@ -300,6 +300,11 @@ export class MalAuthManager {
     // nothing to refresh with).
     if (this.#state !== before) return this.#state.accessToken;
     if ("err" in outcome) return this.#refreshFailed(outcome.err, refreshToken, retried);
+    // Compare before writing: another process may have saved a newer pair while this request was
+    // in flight — a login (maybe another account), an older build's refresh. That pair wins:
+    // saving ours over it would undo that login for every process. Optimistic, not atomic (fs
+    // has no compare-and-swap, Node no cross-process lock); the window is this read to the save.
+    if (this.#adoptStoreUpdate() && this.#hasFreshAccessToken()) return this.#state.accessToken;
     this.#state = {
       accessToken: outcome.res.access_token,
       refreshToken: outcome.res.refresh_token ?? refreshToken,
