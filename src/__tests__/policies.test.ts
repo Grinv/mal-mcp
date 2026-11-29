@@ -202,7 +202,7 @@ for (const [label, reply, dead, hint] of VERDICTS) {
     }
     // Ending the login is never silent: the emptied store now outranks any env token.
     assert.equal(
-      logger.lines.some((l) => l.includes("cleared the token file")),
+      logger.lines.some((l) => l.includes(`; cleared ${storePath}`)),
       dead,
     );
     // MAL's diagnosis stays in the log (the real dead-token reply carries one).
@@ -212,46 +212,93 @@ for (const [label, reply, dead, hint] of VERDICTS) {
   });
 }
 
-// The dead-verdict warning says what is on disk: a store that couldn't be emptied still holds
-// the refused token (a restart would send it again), so "cleared" would be false.
-test(
-  "logs: a dead verdict whose emptied store couldn't be saved says the file still holds a token",
-  { skip: process.platform === "win32" || process.getuid?.() === 0 },
-  async (t) => {
-    const dir = join(tmpdir(), `mal-mcp-policy-${randomUUID()}`);
-    mkdirSync(dir);
-    t.after(() => {
-      chmodSync(dir, 0o700);
-      rmSync(dir, { recursive: true, force: true });
-    });
-    const storePath = join(dir, "tokens.json");
+// The dead-verdict warning says what a restart will find on disk, so "cleared" is never claimed
+// for a save that failed: a file that couldn't be emptied still holds the refused token, and with
+// no file at all a restart seeds from the env token again.
+for (const [label, hadFile, says] of [
+  [
+    "a token file that couldn't be emptied",
+    true,
+    /could not empty .*still holds the old token.*delete the file/,
+  ],
+  [
+    "no token file, and none could be written",
+    false,
+    /could not write .*MAL_REFRESH_TOKEN\/MAL_ACCESS_TOKEN again — remove them from the env/,
+  ],
+] as const) {
+  test(
+    `logs: a dead verdict with ${label} says what a restart will find`,
+    { skip: process.platform === "win32" || process.getuid?.() === 0 },
+    async (t) => {
+      const dir = join(tmpdir(), `mal-mcp-policy-${randomUUID()}`);
+      mkdirSync(dir);
+      t.after(() => {
+        chmodSync(dir, 0o700);
+        rmSync(dir, { recursive: true, force: true });
+      });
+      const storePath = join(dir, "tokens.json");
+      if (hadFile) {
+        new TokenStore(storePath, silentLogger()).save({
+          accessToken: "old",
+          refreshToken: "R",
+          expiresAt: 0,
+        });
+      }
+      chmodSync(dir, 0o500); // readable, not writable: the save of the emptied state fails
+      installFetch(
+        t,
+        mockFetch((url) =>
+          url.includes("/oauth2/token")
+            ? real("token-refresh-garbage")()
+            : jsonResponse({ error: "invalid_token" }, { status: 401 }),
+        ),
+      );
+      const logger = recordingLogger();
+      const client = new MalClient(
+        loadConfig({ MAL_CLIENT_ID: "cid", HTTP_RETRIES: "0", MAL_REFRESH_TOKEN: "R" }),
+        logger,
+        new TokenStore(storePath, logger),
+      );
+      await assert.rejects(() => client.getMyUserInfo());
+      const log = logger.lines.join("\n");
+      assert.match(log, says);
+      assert.doesNotMatch(log, /it works for now|; cleared /);
+    },
+  );
+}
+
+// A third process may save a newer pair while the retry (after adopting another's) is in flight:
+// the retry's refusal must not wipe it.
+test("token state: a refusal on the retry keeps a pair saved meanwhile", async (t) => {
+  const storePath = join(tmpdir(), `mal-mcp-policy-${randomUUID()}.json`);
+  t.after(() => rmSync(storePath, { force: true }));
+  const store = new TokenStore(storePath, silentLogger());
+  store.save({ accessToken: "a1", refreshToken: "R1", expiresAt: 0 });
+  const saveElsewhere = (refreshToken: string) =>
     new TokenStore(storePath, silentLogger()).save({
-      accessToken: "old",
-      refreshToken: "R",
+      accessToken: "x",
+      refreshToken,
       expiresAt: 0,
     });
-    chmodSync(dir, 0o500); // readable, not writable: the save of the emptied state fails
-    installFetch(
-      t,
-      mockFetch((url) =>
-        url.includes("/oauth2/token")
-          ? real("token-refresh-garbage")()
-          : jsonResponse({ error: "invalid_token" }, { status: 401 }),
-      ),
-    );
-    const logger = recordingLogger();
-    const client = new MalClient(
-      loadConfig({ MAL_CLIENT_ID: "cid", HTTP_RETRIES: "0" }),
-      logger,
-      new TokenStore(storePath, logger),
-    );
-    await assert.rejects(() => client.getMyUserInfo());
-    assert.equal((JSON.parse(readFileSync(storePath, "utf8")) as TokenState).refreshToken, "R");
-    const log = logger.lines.join("\n");
-    assert.match(log, /Could not empty the MyAnimeList token file .*still holds the old token/);
-    assert.doesNotMatch(log, /it works for now|cleared the token file/);
-  },
-);
+  installFetch(
+    t,
+    mockFetch((url, init) => {
+      if (!url.includes("/oauth2/token"))
+        return jsonResponse({ error: "invalid_token" }, { status: 401 });
+      const sent = new URLSearchParams(String(init?.body ?? "")).get("refresh_token");
+      saveElsewhere(sent === "R1" ? "R2" : "R3"); // another process rotates first, every time
+      return real("token-refresh-garbage")();
+    }),
+  );
+  const client = new MalClient(
+    loadConfig({ MAL_CLIENT_ID: "cid", HTTP_RETRIES: "0" }),
+    silentLogger(),
+    store,
+  );
+  await assert.rejects(() => client.getMyUserInfo());
+  assert.equal((JSON.parse(readFileSync(storePath, "utf8")) as TokenState).refreshToken, "R3");
+});
 
 test("logs: each row of the policy table", async (t) => {
   const logger = recordingLogger();
@@ -496,7 +543,7 @@ test("token state: a store file that can't be parsed still wins over the env", (
     logger,
     new TokenStore(storePath, logger),
   );
-  assert.equal(client.loginState() === "ready", false);
+  assert.notEqual(client.loginState(), "ready");
   assert.equal(readFileSync(storePath, "utf8"), "{not json", "left as it was");
   assert.ok(logger.lines.some((l) => /delete that file/.test(l)));
 });
@@ -525,7 +572,7 @@ test("token state: a restart after a dead verdict keeps the store, not the env t
   assert.equal(tokenPosts, 1);
   const logger = recordingLogger();
   const restarted = start(logger);
-  assert.equal(restarted.loginState() === "ready", false, "not reported usable");
+  assert.equal(restarted.loginState(), "logged_out", "not reported usable");
   await assert.rejects(() => restarted.getMyUserInfo());
   assert.equal(tokenPosts, 1, "the dead env token is not sent again");
   assert.ok(
@@ -533,7 +580,7 @@ test("token state: a restart after a dead verdict keeps the store, not the env t
     "the log says how to use env",
   );
   rmSync(storePath);
-  assert.equal(start().loginState() === "ready", true, "no store file: the env token starts one");
+  assert.equal(start().loginState(), "ready", "no store file: the env token starts one");
 });
 
 // Why the personal-list tools can't run decides what the agent is told: each reason has its own
@@ -649,4 +696,6 @@ test("logs: MAL's OAuth hint is capped and redacted like the message", async (t)
   assert.ok(err?.upstreamHint && err.upstreamHint.length <= 500);
   assert.ok(!err.upstreamHint.includes(held) && !err.message.includes(held));
   assert.ok(err.message.length < 600);
+  // No stated reason: the error code is what the log names.
+  assert.match(err.message, /invalid_request \(\*\*\*/);
 });
