@@ -42,6 +42,10 @@ const TokenResponseSchema = z.looseObject({
   expires_in: z.number().positive(),
 });
 
+function isFresh(state: TokenState): boolean {
+  return Boolean(state.accessToken) && state.expiresAt - REFRESH_SKEW_MS > Date.now();
+}
+
 function errMsg(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
@@ -184,7 +188,7 @@ export class MalAuthManager {
   }
 
   #hasFreshAccessToken(): boolean {
-    return Boolean(this.#state.accessToken) && this.#state.expiresAt - REFRESH_SKEW_MS > Date.now();
+    return isFresh(this.#state);
   }
 
   /** Take over the tokens another server process wrote to the shared store since we last read or
@@ -313,19 +317,19 @@ export class MalAuthManager {
     if (this.#state !== before) return this.#state.accessToken;
     if ("err" in outcome) return this.#refreshFailed(outcome.err, refreshToken, retried);
     // Compare before writing: another process may have saved a newer pair while this request was
-    // in flight — a login (maybe another account), an older build's refresh. That pair wins:
-    // saving ours over it would undo that login for every process. Optimistic, not atomic (fs
-    // has no compare-and-swap, Node no cross-process lock); the window is this read to the save.
-    // (Most often a sibling process that refreshed the same login at the same time: MAL accepts
-    // both, and either pair works.) That pair serves later calls; this call answers with the token
-    // it just got, which works — so nothing here can fail or log anyone out, whatever that pair is.
+    // in flight — its refresh of the same login (MAL accepts both), or a login, maybe another
+    // account. One that works wins and answers this call, as an in-process login does: saving
+    // ours over it would undo that login for every process. One that doesn't (an expired access
+    // token: this build never saves such a pair) loses to ours, which works. Optimistic, not
+    // atomic (fs has no compare-and-swap, Node no cross-process lock); the window is this read
+    // to the save.
     const stored = this.#store?.load();
-    if (this.#adoptStoreUpdate(stored)) {
+    if (typeof stored === "object" && isFresh(stored) && this.#adoptStoreUpdate(stored)) {
       this.#logger.info(
         "another server process saved a MyAnimeList token pair during this refresh (its refresh, " +
-          "or a new login); kept it for later calls",
+          "or a new login); using that one",
       );
-      return outcome.res.access_token;
+      return this.#state.accessToken;
     }
     this.#state = {
       accessToken: outcome.res.access_token,

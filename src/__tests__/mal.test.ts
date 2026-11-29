@@ -777,31 +777,33 @@ describe("token store shared by several server processes", () => {
     return { storePath, endpoint, client };
   }
 
-  // Compare before writing: a login another process saved while our refresh was in flight wins,
-  // instead of being overwritten by our refreshed (older) login.
-  // What another process writes to the store while our refresh is in flight. Each must survive
-  // (docs/policies.md "Token state"); this call answers with the token it just got, and a readable pair
-  // serves the next call.
+  // What another process writes to the store while our refresh is in flight (docs/policies.md
+  // "Token state"): a pair that works wins and answers; one that doesn't loses to ours; a file
+  // this build can't read is left alone. Either way the next call needs no further refresh.
   const fresh = Date.now() + 3_600_000;
-  const SAVED_MEANWHILE: { name: string; write: string; next?: string }[] = [
+  const SAVED_MEANWHILE: { name: string; write: string; answers: string; kept: boolean }[] = [
     {
       name: "a login",
       write: JSON.stringify({ accessToken: "A-login", refreshToken: "R-login", expiresAt: fresh }),
-      next: "new login",
-    },
-    {
-      name: "a pair whose access token reads as expired",
-      write: JSON.stringify({ accessToken: "A-login", refreshToken: "R-login", expiresAt: 0 }),
+      answers: "new login",
+      kept: true,
     },
     {
       name: "a pair with no refresh token (an older build's login)",
       write: JSON.stringify({ accessToken: "A-login", refreshToken: "", expiresAt: fresh }),
-      next: "new login",
+      answers: "new login",
+      kept: true,
     },
-    { name: "a file this build can't read", write: '{"v":99}' },
+    {
+      name: "a pair whose access token expired (an older build's, or garbage)",
+      write: JSON.stringify({ accessToken: "A-old", refreshToken: "R-dead", expiresAt: 0 }),
+      answers: "refreshed",
+      kept: false,
+    },
+    { name: "a file this build can't read", write: '{"v":99}', answers: "refreshed", kept: true },
   ];
   for (const row of SAVED_MEANWHILE) {
-    test(`a refresh doesn't save over ${row.name} another process saved meanwhile`, async (t) => {
+    test(`a refresh meeting ${row.name} saved meanwhile`, async (t) => {
       const storePath = tempStorePath("cas-login");
       rmSync(storePath, { force: true });
       t.after(() => rmSync(storePath, { force: true }));
@@ -810,10 +812,12 @@ describe("token store shared by several server processes", () => {
         refreshToken: "r0",
         expiresAt: 0,
       });
+      let tokenPosts = 0;
       installFetch(
         t,
         mockFetch((url, init) => {
           if (url.includes("/oauth2/token")) {
+            tokenPosts += 1;
             writeFileSync(storePath, row.write); // another process, mid-refresh
             return jsonResponse({ access_token: "a1", refresh_token: "r1", expires_in: 3600 });
           }
@@ -828,9 +832,12 @@ describe("token store shared by several server processes", () => {
         silentLogger(),
         new TokenStore(storePath, silentLogger()),
       );
-      assert.equal((await client.getMyUserInfo()).name, "refreshed", "the token it just got");
-      assert.equal(readFileSync(storePath, "utf8"), row.write, "not overwritten");
-      if (row.next) assert.equal((await client.getMyUserInfo()).name, row.next, "kept for later");
+      assert.equal((await client.getMyUserInfo()).name, row.answers);
+      const file = readFileSync(storePath, "utf8");
+      if (row.kept) assert.equal(file, row.write, "not overwritten");
+      else assert.equal((JSON.parse(file) as TokenState).refreshToken, "r1", "ours saved over it");
+      assert.equal((await client.getMyUserInfo()).name, row.answers, "the next call too");
+      assert.equal(tokenPosts, 1, "no further refresh");
     });
   }
 
