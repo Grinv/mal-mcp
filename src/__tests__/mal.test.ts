@@ -450,8 +450,12 @@ describe("login", { timeout: 10_000 }, () => {
     const call = client.getMyUserInfo().catch((e: unknown) => e);
     const { authorizeUrl } = await client.startLogin({ open: () => {} });
     const state = new URL(authorizeUrl).searchParams.get("state")!;
-    await client.submitRedirect(`http://localhost:${port}/callback?code=C&state=${state}`);
+    // The login lands while the refresh is in flight; it saves once that refresh releases the
+    // store's lock (as with a real, slow MAL: the refresh never waits for the login).
+    const login = client.submitRedirect(`http://localhost:${port}/callback?code=C&state=${state}`);
+    await new Promise((r) => setTimeout(r, 20));
     answerRefresh();
+    await login;
     const result = await call;
     return {
       client,
@@ -544,8 +548,12 @@ describe("login", { timeout: 10_000 }, () => {
         const call = client.getMyUserInfo().catch((e: unknown) => e);
         const { authorizeUrl } = await client.startLogin({ open: () => {} });
         const state = new URL(authorizeUrl).searchParams.get("state")!;
-        await client.submitRedirect(`http://localhost:${port}/callback?code=C&state=${state}`);
+        const login = client.submitRedirect(
+          `http://localhost:${port}/callback?code=C&state=${state}`,
+        );
+        await new Promise((r) => setTimeout(r, 20));
         answerRefresh();
+        await login;
         assert.deepEqual(
           await call,
           { id: 1, name: "me" },
@@ -816,6 +824,41 @@ describe("token store shared by several server processes", () => {
     assert.equal(b.name, "tester");
     assert.deepEqual(endpoint.posted, ["r0"], "the second took over the first's pair");
     assert.equal((JSON.parse(readFileSync(storePath, "utf8")) as TokenState).refreshToken, "r1");
+  });
+
+  // A login saves under the same lock, so another process's refresh that holds it can't save
+  // over the login once it finishes: the newest login wins.
+  test("a login saved while another process refreshes isn't overwritten by that refresh", async (t) => {
+    const port = await occupyPort(t);
+    const storePath = tempStorePath("login-under-lock");
+    rmSync(storePath, { force: true });
+    t.after(() => rmSync(storePath, { force: true }));
+    installFetch(
+      t,
+      mockFetch(() =>
+        jsonResponse({ access_token: "A-login", refresh_token: "R-login", expires_in: 3600 }),
+      ),
+    );
+    const other = new TokenStore(storePath, silentLogger());
+    const { promise: refreshDone, resolve: finishRefresh } = Promise.withResolvers<void>();
+    // Another process is refreshing: it holds the lock and saves its pair before releasing.
+    const refreshing = other.withLock(async () => {
+      await refreshDone;
+      other.save({ accessToken: "A-other", refreshToken: "R-other", expiresAt: 0 });
+    });
+    const client = new MalClient(
+      loadConfig({ MAL_CLIENT_ID: "cid", MAL_OAUTH_PORT: String(port) }),
+      silentLogger(),
+      new TokenStore(storePath, silentLogger()),
+    );
+    const { authorizeUrl } = await client.startLogin({ open: () => {} });
+    const state = new URL(authorizeUrl).searchParams.get("state")!;
+    const login = client.submitRedirect(`http://localhost:${port}/callback?code=C&state=${state}`);
+    await new Promise((r) => setTimeout(r, 50));
+    finishRefresh();
+    await Promise.all([refreshing, login]);
+    const saved = JSON.parse(readFileSync(storePath, "utf8")) as TokenState;
+    assert.equal(saved.refreshToken, "R-login");
   });
 
   test("a process that starts with an outdated token takes over the one another process saved", async (t) => {
