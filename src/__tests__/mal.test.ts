@@ -979,6 +979,36 @@ describe("token store shared by several server processes", () => {
     assert.deepEqual(endpoint.posted, ["r0", "r0"]);
   });
 
+  // The file is the source of truth: a login saved by another process (maybe another account)
+  // is used from the next call on, also by a process whose own token is still fresh.
+  test("a login another process saved is used from the next call, even with a fresh token", async (t) => {
+    const storePath = tempStorePath("read-through");
+    rmSync(storePath, { force: true });
+    t.after(() => rmSync(storePath, { force: true }));
+    const save = (accessToken: string) =>
+      new TokenStore(storePath, silentLogger()).save({
+        accessToken,
+        refreshToken: `R-${accessToken}`,
+        expiresAt: Date.now() + 3_600_000,
+      });
+    save("A-mine");
+    installFetch(
+      t,
+      mockFetch((_url, init) => {
+        const auth = new Headers(init?.headers).get("authorization") ?? "";
+        return jsonResponse({ id: 1, name: auth.replace("Bearer ", "") });
+      }),
+    );
+    const client = new MalClient(
+      loadConfig({ MAL_CLIENT_ID: "id" }),
+      silentLogger(),
+      new TokenStore(storePath, silentLogger()),
+    );
+    assert.equal((await client.getMyUserInfo()).name, "A-mine");
+    save("A-other-login"); // another process's login_mal
+    assert.equal((await client.getMyUserInfo()).name, "A-other-login");
+  });
+
   test("a process that starts with an outdated token takes over the one another process saved", async (t) => {
     const { storePath, endpoint, client } = sharedSetup(t, "shared-adopt");
     const a = client();
@@ -995,15 +1025,12 @@ describe("token store shared by several server processes", () => {
     const a = client();
     const b = client();
     await a.getMyUserInfo(); // saves r1 + a fresh a1
-    // B rereads the store before refreshing; make it look unchanged then, as if A's write landed
-    // just after B's read, so B really does post its spent r0 and gets the 400.
+    // B rereads the store before refreshing; make it look unchanged until B has posted, as if A's
+    // write landed just after B's reads, so B really does post its spent r0 and gets the 400.
     const realLoad = TokenStore.prototype.load;
-    let first = true;
     t.mock.method(TokenStore.prototype, "load", function (this: TokenStore) {
-      if (first) {
-        first = false;
+      if (endpoint.posted.length < 2)
         return { accessToken: "a0", refreshToken: "r0", expiresAt: 0 };
-      }
       return realLoad.call(this);
     });
     const info = await b.getMyUserInfo();

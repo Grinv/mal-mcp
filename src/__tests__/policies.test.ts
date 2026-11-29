@@ -265,63 +265,6 @@ for (const [label, hadFile, envToken] of [
   );
 }
 
-// Other processes may rotate the token while our refresh and its one retry are in flight: each
-// newer pair is taken over and kept (never wiped); past the retry the call stops with a
-// retryable error instead of chasing them (the refresh is shared: a loop would hang every
-// waiting call), and the next call uses the kept pair.
-test("token state: a refusal on the retry keeps the pair saved meanwhile and says to retry", async (t) => {
-  const storePath = join(tmpdir(), `mal-mcp-policy-${randomUUID()}.json`);
-  t.after(() => rmSync(storePath, { force: true }));
-  const store = new TokenStore(storePath, silentLogger());
-  store.save({ accessToken: "a1", refreshToken: "R1", expiresAt: 0 });
-  const posted: string[] = [];
-  installFetch(
-    t,
-    mockFetch((url, init) => {
-      if (!url.includes("/oauth2/token")) {
-        return new Headers(init?.headers).get("authorization") === "Bearer A4"
-          ? jsonResponse({ id: 1, name: "me" })
-          : jsonResponse({ error: "invalid_token" }, { status: 401 });
-      }
-      const sent = new URLSearchParams(String(init?.body ?? "")).get("refresh_token")!;
-      posted.push(sent);
-      if (sent === "R3")
-        return jsonResponse({ access_token: "A4", refresh_token: "R4", expires_in: 3600 });
-      // Another process rotated it first and saved the next pair.
-      const next = sent === "R1" ? "R2" : "R3";
-      new TokenStore(storePath, silentLogger()).save({
-        accessToken: `A-${next}`,
-        refreshToken: next,
-        expiresAt: 0,
-      });
-      return real("token-refresh-garbage")();
-    }),
-  );
-  const client = new MalClient(
-    loadConfig({ MAL_CLIENT_ID: "cid", HTTP_RETRIES: "0" }),
-    silentLogger(),
-    store,
-  );
-  const err = await client.getMyUserInfo().then(
-    () => undefined,
-    (e: unknown) => e as ApiError,
-  );
-  assert.equal(err?.hint, "refresh_contended");
-  assert.equal(err.retryable, true);
-  assert.match(
-    toProblem(err, silentLogger()).detail,
-    /newest login was kept, so a retry should work/,
-  );
-  assert.deepEqual(posted, ["R1", "R2"]);
-  assert.equal(
-    (JSON.parse(readFileSync(storePath, "utf8")) as TokenState).refreshToken,
-    "R3",
-    "kept",
-  );
-  assert.equal((await client.getMyUserInfo()).name, "me", "the next call uses the kept pair");
-  assert.deepEqual(posted, ["R1", "R2", "R3"]);
-});
-
 test("logs: each row of the policy table", async (t) => {
   const logger = recordingLogger();
   const http = new HttpClient({ baseUrl: "https://example.test", logger, retries: 0 });
@@ -669,7 +612,7 @@ test("token state: after another Client ID's refusal, a newer pair in the store 
           new TokenStore(storePath, silentLogger()).save({
             accessToken: "A-new",
             refreshToken: "R-new",
-            expiresAt: 0,
+            expiresAt: Date.now() + 3_600_000,
           });
           return real("token-refresh-other-client")();
         }
@@ -680,7 +623,7 @@ test("token state: after another Client ID's refusal, a newer pair in the store 
         });
       }
       const auth = new Headers(init?.headers).get("authorization");
-      return auth === "Bearer A-fresh"
+      return auth === "Bearer A-new"
         ? jsonResponse({ id: 1, name: "me" })
         : jsonResponse({ error: "invalid_token" }, { status: 401 });
     }),
@@ -691,7 +634,7 @@ test("token state: after another Client ID's refusal, a newer pair in the store 
     store,
   );
   assert.equal((await client.getMyUserInfo()).name, "me");
-  assert.deepEqual(posted, ["R-other", "R-new"]);
+  assert.deepEqual(posted, ["R-other"], "its pair works: no further refresh");
 });
 
 test("logs: MAL's OAuth hint is capped and redacted like the message", async (t) => {

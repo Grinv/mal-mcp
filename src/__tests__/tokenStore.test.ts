@@ -120,6 +120,27 @@ test("load warns and reports a file that is not valid JSON as unusable", () => {
   }
 });
 
+// load() runs before every MAL call: the same problem is warned about once, again after a change.
+test("load warns about a file that stays unusable once, and again after it was fine", () => {
+  const dir = tempDir();
+  try {
+    const path = join(dir, "tokens.json");
+    writeFileSync(path, "not json{");
+    const logger = capturingLogger();
+    const store = new TokenStore(path, logger);
+    store.load();
+    store.load();
+    assert.equal(logger.warnings.length, 1);
+    store.save({ accessToken: "a", refreshToken: "r", expiresAt: 0 });
+    store.load();
+    writeFileSync(path, "not json{");
+    store.load();
+    assert.equal(logger.warnings.length, 2);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("load warns and reports valid JSON of the wrong shape as unusable", () => {
   const dir = tempDir();
   try {

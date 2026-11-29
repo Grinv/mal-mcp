@@ -18,6 +18,9 @@ export interface TokenState {
 export class TokenStore {
   readonly #path: string;
   readonly #logger: Logger;
+  // load() runs before every MAL call (malAuth.ts reads the file as the source of truth): a file
+  // that stays unreadable is warned about once, again only after it changed or was fine meanwhile.
+  #lastWarning: string | undefined;
 
   constructor(path: string, logger: Logger) {
     this.#path = path;
@@ -32,16 +35,27 @@ export class TokenStore {
    *  is one this build can't read or understand — a file is never treated as absent, so it is
    *  neither shadowed by the env tokens nor overwritten except by a new login (malAuth.ts). */
   load(): TokenState | "unusable" | undefined {
+    const result = this.#read();
+    if (typeof result !== "string") {
+      this.#lastWarning = undefined;
+      return result;
+    }
+    if (result !== this.#lastWarning) this.#logger.warn(result);
+    this.#lastWarning = result;
+    return "unusable";
+  }
+
+  /** The state; undefined when there is no file; otherwise why the file is unusable. */
+  #read(): TokenState | string | undefined {
     let raw: string;
     try {
       raw = readFileSync(this.#path, "utf8");
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code === "ENOENT") return undefined; // not created yet
-      this.#logger.warn(
+      return (
         `token store at ${this.#path} can't be read (${(err as NodeJS.ErrnoException).code}); ` +
-          "ignoring it",
+        "ignoring it"
       );
-      return "unusable";
     }
     try {
       const parsed = JSON.parse(raw) as Partial<TokenState>;
@@ -55,11 +69,9 @@ export class TokenStore {
         secret(accessToken, refreshToken);
         return { accessToken, refreshToken, expiresAt };
       }
-      this.#logger.warn(`token store at ${this.#path} is malformed; ignoring it`);
-      return "unusable";
+      return `token store at ${this.#path} is malformed; ignoring it`;
     } catch {
-      this.#logger.warn(`token store at ${this.#path} is not valid JSON; ignoring it`);
-      return "unusable";
+      return `token store at ${this.#path} is not valid JSON; ignoring it`;
     }
   }
 

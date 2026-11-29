@@ -57,7 +57,6 @@ export type ApiErrorHint =
   | "fallback_also_failed" // Tenrai failed and so did the official-API fallback
   | "refresh_token_rejected" // MAL refused the stored refresh token
   | "refresh_token_other_client" // the refresh token was issued under another MAL_CLIENT_ID
-  | "refresh_contended" // other processes kept renewing the shared login during this call
   | "no_login_in_progress" // submit_mal_redirect with no login_mal pending
   | "oauth_state_mismatch" // a redirect from an older login_mal than the pending one
   | "client_id_rejected" // MAL says MAL_CLIENT_ID is wrong (implied by clientIdRejected, toProblem)
