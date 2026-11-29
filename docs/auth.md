@@ -86,9 +86,10 @@ You can pre-supply tokens instead of running `login_mal`:
 - **`MAL_ACCESS_TOKEN`** — a standalone access token; works ~30 days with no
   refresh. Only useful for a quick throwaway test.
 
-These env vars only start `tokens.json` when it doesn't exist yet. MAL replaces
-the refresh token each time it is used, so after the first refresh the env copy
-is spent and `tokens.json` holds the live one. Once the file exists it wins,
+These env vars only start `tokens.json` when it doesn't exist yet. Each refresh
+issues a new refresh token and `tokens.json` holds the newest one; the env copy
+is an older login from then on (MAL doesn't revoke a used refresh token today,
+but nothing promises that). Once the file exists it wins,
 also when MAL rejected the refresh token and the file was left empty: the dead
 token is never sent again, and the server logs that the env vars are unused.
 Run `login_mal`, or delete the file to start from new env tokens. (A file

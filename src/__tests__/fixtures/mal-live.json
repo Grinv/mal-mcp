@@ -1,5 +1,5 @@
 {
-  "_note": "Real MyAnimeList responses, captured 2026-11-27 with dummy credentials (garbage tokens/codes; no real token or Client ID appears). MAL's 401 invalid_request for a dead refresh token was first observed 2026-11-22 and still holds. Used by policies.test.ts (refresh verdicts), mal.test.ts ('recorded MAL responses') and officialReads.test.ts; re-capture when MAL changes. token-refresh-other-client: a real refresh token issued under a different Client ID than the one sent, captured 2026-11-28.",
+  "_note": "Real MyAnimeList responses, captured 2026-11-27 with dummy credentials (garbage tokens/codes; no real token or Client ID appears). MAL's 401 invalid_request for a dead refresh token was first observed 2026-11-22 and still holds. Used by policies.test.ts (refresh verdicts), mal.test.ts ('recorded MAL responses') and officialReads.test.ts; re-capture when MAL changes. token-refresh-other-client: a real refresh token issued under a different Client ID than the one sent, captured 2026-11-28. A used refresh token is NOT revoked by MAL: checked live 2026-11-30, one was accepted four times over 10 minutes, each time issuing a new working pair.",
   "responses": {
     "token-refresh-garbage": {
       "status": 401,

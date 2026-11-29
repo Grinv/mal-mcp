@@ -268,7 +268,7 @@ bypopularity, favorite`. Both `client_auth (-)` — no OAuth scope needed,
   - `http://localhost:<port>/callback` is accepted as a Redirect URI (verified
     live), which is what the `login_mal` local callback relies on.
   - Refresh: `grant_type=refresh_token` with `client_id` + `refresh_token` in the
-    body (no secret). Refresh tokens rotate and last ~1 month; access tokens ~1
+    body (no secret). Every refresh issues a new refresh token, but the used one is not revoked (checked live 2026-11-30: one was accepted four times over 10 minutes, each time with a new working pair); refresh tokens last ~1 month; access tokens ~1
     month in practice (the docs table says "1 hour", but the example `expires_in`
     is ~28d).
 - **Forum — getting started / capabilities** — <https://myanimelist.net/forum/?topicid=1973141>

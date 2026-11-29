@@ -55,7 +55,7 @@ function refusedRefreshToken(err: ApiError): "dead" | "other_client" | undefined
 }
 
 // A token request is never abandoned on a cancel (lib/http.ts), but a timeout still ends it — and
-// MAL may already have rotated the refresh token by then, leaving the stored one spent. A slow
+// MAL may already have issued the new pair by then, which a timeout would lose. A slow
 // answer is the lesser evil, so token requests wait at least this long (or HTTP_TIMEOUT_MS, if
 // set higher).
 const TOKEN_TIMEOUT_MS = 60_000;
@@ -340,8 +340,9 @@ export class MalAuthManager {
   async #refreshFailed(err: ApiError, sent: string, retried: boolean): Promise<string> {
     const refused = refusedRefreshToken(err);
     if (!refused) throw err;
-    // MAL rotates the refresh token on every use, so another process that spent this same token a
-    // moment earlier makes ours fail; and one using the right Client ID may have logged in since.
+    // A refresh token another process used a moment earlier may be refused (OAuth lets a server
+    // revoke a used one; MAL doesn't today, checked live, but nothing promises it); and one
+    // using the right Client ID may have logged in since.
     // If it saved a newer pair, carry on with that: wiping the store here would log it out too.
     // One retry per call: how often others rotate isn't ours to bound (another build, a broken
     // pair), and the refresh is shared, so a loop would hang every waiting call. If the retry
