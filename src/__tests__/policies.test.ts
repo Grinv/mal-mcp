@@ -290,7 +290,7 @@ test("token state: a refusal on the retry keeps the pair saved meanwhile and say
       // Another process rotated it first and saved the next pair.
       const next = sent === "R1" ? "R2" : "R3";
       new TokenStore(storePath, silentLogger()).save({
-        accessToken: "x",
+        accessToken: `A-${next}`,
         refreshToken: next,
         expiresAt: 0,
       });

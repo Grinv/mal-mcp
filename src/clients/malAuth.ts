@@ -76,10 +76,10 @@ export class MalAuthManager {
   // #state is only ever replaced, never mutated, so "replaced while a request was in flight" is
   // an identity check.
   #state: TokenState;
-  // The refresh token the store held when we last read or wrote it. Several server processes (one
+  // The access token the store held when we last read or wrote it. Several server processes (one
   // per MCP client) can share one token file; a different value there means another process has
-  // rotated the token since, and ours is now spent.
-  #storeRefreshToken: string | undefined;
+  // saved since (a refresh, or a login — also one MAL gave no refresh token), and ours is older.
+  #storeAccessToken: string | undefined;
   // Single-flight: dedupe concurrent refreshes so parallel 401s don't each spend
   // the (rotating) refresh token and clobber each other.
   #refreshing: Promise<string> | undefined;
@@ -116,7 +116,7 @@ export class MalAuthManager {
     // or rejected, and the next save would overwrite a file another build can still read.
     const loaded = store?.load();
     const stored = loaded === "unusable" ? undefined : loaded;
-    this.#storeRefreshToken = stored?.refreshToken;
+    this.#storeAccessToken = stored?.accessToken;
     if (loaded === undefined) {
       this.#state = {
         accessToken: this.#auth.accessToken ?? "",
@@ -181,10 +181,11 @@ export class MalAuthManager {
   /** Take over the tokens another server process wrote to the shared store since we last read or
    *  wrote it. Returns whether anything changed. */
   #adoptStoreUpdate(stored = this.#store?.load()): boolean {
-    if (typeof stored !== "object" || !stored.refreshToken) return false;
-    if (stored.refreshToken === this.#storeRefreshToken) return false;
+    // An emptied store (a dead verdict) is nothing to take over.
+    if (typeof stored !== "object" || !stored.accessToken) return false;
+    if (stored.accessToken === this.#storeAccessToken) return false;
     this.#state = stored;
-    this.#storeRefreshToken = stored.refreshToken;
+    this.#storeAccessToken = stored.accessToken;
     return true;
   }
 
@@ -195,7 +196,7 @@ export class MalAuthManager {
     if (!this.#store) return undefined;
     try {
       this.#store.save(this.#state);
-      this.#storeRefreshToken = this.#state.refreshToken;
+      this.#storeAccessToken = this.#state.accessToken;
       return undefined;
     } catch (err) {
       return errMsg(err);
@@ -304,12 +305,28 @@ export class MalAuthManager {
     // in flight — a login (maybe another account), an older build's refresh. That pair wins:
     // saving ours over it would undo that login for every process. Optimistic, not atomic (fs
     // has no compare-and-swap, Node no cross-process lock); the window is this read to the save.
-    if (this.#adoptStoreUpdate() && this.#hasFreshAccessToken()) return this.#state.accessToken;
+    // Kept even if its access token is stale: a 401 on it refreshes with its own refresh token.
+    const stored = this.#store?.load();
+    if (this.#adoptStoreUpdate(stored)) {
+      this.#logger.info(
+        "another server process saved a MyAnimeList login while this one refreshed; using that " +
+          "login (it may be another account)",
+      );
+      return this.#state.accessToken;
+    }
     this.#state = {
       accessToken: outcome.res.access_token,
       refreshToken: outcome.res.refresh_token ?? refreshToken,
       expiresAt: Date.now() + (outcome.res.expires_in ?? 0) * 1000,
     };
+    // A file this build can't read may be another build's live tokens: only a login replaces it.
+    if (stored === "unusable") {
+      this.#logger.warn(
+        `refreshed the MyAnimeList token but left ${this.#store?.path} as it is (this build can't ` +
+          "read it); the new token works until the server restarts",
+      );
+      return this.#state.accessToken;
+    }
     this.#savePair();
     this.#logger.info("refreshed MyAnimeList access token");
     return this.#state.accessToken;
