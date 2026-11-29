@@ -212,23 +212,14 @@ for (const [label, reply, dead, hint] of VERDICTS) {
   });
 }
 
-// The dead-verdict warning says what a restart will find on disk, so "cleared" is never claimed
-// for a save that failed: a file that couldn't be emptied still holds the refused token, and with
-// no file at all a restart seeds from the env token again.
-for (const [label, hadFile, says] of [
-  [
-    "a token file that couldn't be emptied",
-    true,
-    /could not empty .*still holds the old token.*delete the file/,
-  ],
-  [
-    "no token file, and none could be written",
-    false,
-    /could not write .*MAL_REFRESH_TOKEN\/MAL_ACCESS_TOKEN again — remove them from the env/,
-  ],
+// The dead-verdict warning never claims "cleared" for a save that failed, and doesn't guess what a
+// restart will find: it says where the refused token may still be (the file, the env).
+for (const [label, hadFile] of [
+  ["a token file that couldn't be emptied", true],
+  ["no token file, and none could be written", false],
 ] as const) {
   test(
-    `logs: a dead verdict with ${label} says what a restart will find`,
+    `logs: a dead verdict with ${label} says where the refused token may remain`,
     { skip: process.platform === "win32" || process.getuid?.() === 0 },
     async (t) => {
       const dir = join(tmpdir(), `mal-mcp-policy-${randomUUID()}`);
@@ -262,32 +253,42 @@ for (const [label, hadFile, says] of [
       );
       await assert.rejects(() => client.getMyUserInfo());
       const log = logger.lines.join("\n");
-      assert.match(log, says);
+      assert.match(
+        log,
+        /could not save that to .*may send the refused token again: remove it from that file .* and from MAL_REFRESH_TOKEN/,
+      );
       assert.doesNotMatch(log, /it works for now|; cleared /);
     },
   );
 }
 
-// A third process may save a newer pair while the retry (after adopting another's) is in flight:
-// the retry's refusal must not wipe it.
-test("token state: a refusal on the retry keeps a pair saved meanwhile", async (t) => {
+// Other processes may rotate the token while each of our refreshes is in flight: every newer pair
+// they save is taken over, and the same call goes on with it (never wiped, never a raw refusal).
+test("token state: pairs saved during each refused refresh are taken over until one works", async (t) => {
   const storePath = join(tmpdir(), `mal-mcp-policy-${randomUUID()}.json`);
   t.after(() => rmSync(storePath, { force: true }));
   const store = new TokenStore(storePath, silentLogger());
   store.save({ accessToken: "a1", refreshToken: "R1", expiresAt: 0 });
-  const saveElsewhere = (refreshToken: string) =>
-    new TokenStore(storePath, silentLogger()).save({
-      accessToken: "x",
-      refreshToken,
-      expiresAt: 0,
-    });
+  const posted: string[] = [];
   installFetch(
     t,
     mockFetch((url, init) => {
-      if (!url.includes("/oauth2/token"))
-        return jsonResponse({ error: "invalid_token" }, { status: 401 });
-      const sent = new URLSearchParams(String(init?.body ?? "")).get("refresh_token");
-      saveElsewhere(sent === "R1" ? "R2" : "R3"); // another process rotates first, every time
+      if (!url.includes("/oauth2/token")) {
+        return new Headers(init?.headers).get("authorization") === "Bearer A4"
+          ? jsonResponse({ id: 1, name: "me" })
+          : jsonResponse({ error: "invalid_token" }, { status: 401 });
+      }
+      const sent = new URLSearchParams(String(init?.body ?? "")).get("refresh_token")!;
+      posted.push(sent);
+      if (sent === "R3")
+        return jsonResponse({ access_token: "A4", refresh_token: "R4", expires_in: 3600 });
+      // Another process rotated it first and saved the next pair.
+      const next = sent === "R1" ? "R2" : "R3";
+      new TokenStore(storePath, silentLogger()).save({
+        accessToken: "x",
+        refreshToken: next,
+        expiresAt: 0,
+      });
       return real("token-refresh-garbage")();
     }),
   );
@@ -296,8 +297,9 @@ test("token state: a refusal on the retry keeps a pair saved meanwhile", async (
     silentLogger(),
     store,
   );
-  await assert.rejects(() => client.getMyUserInfo());
-  assert.equal((JSON.parse(readFileSync(storePath, "utf8")) as TokenState).refreshToken, "R3");
+  assert.equal((await client.getMyUserInfo()).name, "me");
+  assert.deepEqual(posted, ["R1", "R2", "R3"]);
+  assert.equal((JSON.parse(readFileSync(storePath, "utf8")) as TokenState).refreshToken, "R4");
 });
 
 test("logs: each row of the policy table", async (t) => {
@@ -697,5 +699,5 @@ test("logs: MAL's OAuth hint is capped and redacted like the message", async (t)
   assert.ok(!err.upstreamHint.includes(held) && !err.message.includes(held));
   assert.ok(err.message.length < 600);
   // No stated reason: the error code is what the log names.
-  assert.match(err.message, /invalid_request \(\*\*\*/);
+  assert.match(err.message, /invalid_request: \(\*\*\*/);
 });

@@ -359,7 +359,7 @@ mal.test.ts's "keeps the new login")
 | restart after a dead verdict                                                           | the emptied store holds: the dead token is not sent again, `loginState()` is `logged_out`                                                              |
 | the state replaced while a refresh was in flight                                       | the newer state wins; its access token answers, no second refresh                                                                                      |
 | another process saved a newer pair to the shared store                                 | adopted before refreshing, and after a refused refresh token (dead, or another Client ID's)                                                            |
-| a refusal on the retry, with a newer pair saved meanwhile                              | that pair is kept for the next call, never wiped (one retry per call)                                                                                  |
+| pairs other processes save while our refused refreshes are in flight                   | each is taken over and the same call goes on with the newest; it can't loop (each round needs someone else's save)                                     |
 
 **Login state — what the agent is told** (malAuth.ts `loginState()`, a fact;
 each reason's sentence is in tools/mylist.ts)
@@ -373,16 +373,16 @@ each reason's sentence is in tools/mylist.ts)
 
 **Logs** (stderr; the logger redacts)
 
-| Case                                                                                          | Outcome                                                                                                                                                                              |
-| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| invalid JSON                                                                                  | path, size and "HTML" or not — never the text                                                                                                                                        |
-| an error body (its `message`, or OAuth's `hint`)                                              | at most 500 chars each, redacted before the cut (half a credential is no longer its value)                                                                                           |
-| a credential this process holds (Client ID, env/stored/issued tokens, PKCE verifier and code) | masked by value wherever it appears, in any encoding (`secret()` registers it where it comes in); text is never masked by guessing from key names                                    |
-| `bad_response`                                                                                | logged where it happens (HttpClient), once — so also when covered                                                                                                                    |
-| a dead-token verdict (the login ends)                                                         | warned, with MAL's reason and `hint` (its error code if there is no reason), and what a restart will find: the file cleared, a file still holding the token, or the env tokens again |
-| `unknown` status                                                                              | logged by `toProblem()`                                                                                                                                                              |
-| anything else thrown (our bug)                                                                | `internal`, logged with stack and cause chain                                                                                                                                        |
-| malformed elements dropped                                                                    | count and path, shown or not                                                                                                                                                         |
+| Case                                                                                          | Outcome                                                                                                                                                         |
+| --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| invalid JSON                                                                                  | path, size and "HTML" or not — never the text                                                                                                                   |
+| an error body (its `message`, or OAuth's `hint`)                                              | at most 500 chars each, redacted before the cut (half a credential is no longer its value)                                                                      |
+| a credential this process holds (Client ID, env/stored/issued tokens, PKCE verifier and code) | masked by value wherever it appears, in any encoding (`secret()` registers it where it comes in); text is never masked by guessing from key names               |
+| `bad_response`                                                                                | logged where it happens (HttpClient), once — so also when covered                                                                                               |
+| a dead-token verdict (the login ends)                                                         | warned, with MAL's error code, reason and `hint`; the file cleared, or, if that save failed, where the refused token may remain (the file, `MAL_REFRESH_TOKEN`) |
+| `unknown` status                                                                              | logged by `toProblem()`                                                                                                                                         |
+| anything else thrown (our bug)                                                                | `internal`, logged with stack and cause chain                                                                                                                   |
+| malformed elements dropped                                                                    | count and path, shown or not                                                                                                                                    |
 
 ## Reading a reported stack
 

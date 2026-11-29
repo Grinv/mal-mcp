@@ -3,7 +3,6 @@
 // login_mal/submit_mal_redirect PKCE flow. Split out of mal.ts, which composes an instance of
 // this alongside its own personal-list CRUD operations — this class owns nothing about anime
 // or manga, just "how do we get/keep a valid access token."
-import { existsSync } from "node:fs";
 import { z } from "zod";
 import { HttpClient } from "../lib/http.ts";
 import { formBody } from "./httpClients.ts";
@@ -203,8 +202,11 @@ export class MalAuthManager {
     }
   }
 
-  /** A working pair that couldn't be saved: logged, and returned for login to show. */
-  #warnUnsaved(failure: string): string {
+  /** Save a working pair. A failure is logged and returned for login to show: the tokens work
+   *  for now, but won't survive a restart. */
+  #savePair(): string | undefined {
+    const failure = this.#persist();
+    if (!failure) return undefined;
     const warning =
       `Could not save the MyAnimeList token to ${this.#store?.path} (${failure}); ` +
       "it works for now but will be lost when the server restarts.";
@@ -260,7 +262,7 @@ export class MalAuthManager {
     return raceAbort(this.#refreshing, signal);
   }
 
-  async #doRefresh(retried = false): Promise<string> {
+  async #doRefresh(): Promise<string> {
     // Another process sharing the store may have refreshed already; its token is as good as ours.
     if (this.#adoptStoreUpdate() && this.#hasFreshAccessToken()) return this.#state.accessToken;
     const refreshToken = this.#refreshToken();
@@ -294,14 +296,13 @@ export class MalAuthManager {
     // replacement can happen during a refresh, as #adoptIfEmptyHanded only runs when there is
     // nothing to refresh with).
     if (this.#state !== before) return this.#state.accessToken;
-    if ("err" in outcome) return this.#refreshFailed(outcome.err, retried);
+    if ("err" in outcome) return this.#refreshFailed(outcome.err);
     this.#state = {
       accessToken: outcome.res.access_token,
       refreshToken: outcome.res.refresh_token ?? refreshToken,
       expiresAt: Date.now() + (outcome.res.expires_in ?? 0) * 1000,
     };
-    const failure = this.#persist();
-    if (failure) this.#warnUnsaved(failure);
+    this.#savePair();
     this.#logger.info("refreshed MyAnimeList access token");
     return this.#state.accessToken;
   }
@@ -311,18 +312,16 @@ export class MalAuthManager {
    *  log the user out: an outage (a 5xx, a dropped connection, a 200 whose body isn't a token) or
    *  `invalid_client` (a wrong MAL_CLIENT_ID — fix the env var and the stored token still
    *  works). */
-  async #refreshFailed(err: ApiError, retried: boolean): Promise<string> {
+  async #refreshFailed(err: ApiError): Promise<string> {
     const refused = refusedRefreshToken(err);
     if (!refused) throw err;
     // MAL rotates the refresh token on every use, so another process that spent this same token a
     // moment earlier makes ours fail; and one using the right Client ID may have logged in since.
     // If it saved a newer pair, carry on with that: wiping the store here would log it out too.
-    // Checked on the retry too: a third process may have saved again meanwhile. That pair is kept
-    // for the next call (one retry per call), never wiped.
+    // This can't loop: each round needs a pair someone else saved during our request (our own
+    // saves are remembered in #storeRefreshToken).
     if (this.#adoptStoreUpdate()) {
-      if (this.#hasFreshAccessToken()) return this.#state.accessToken;
-      if (!retried) return this.#doRefresh(true);
-      throw err;
+      return this.#hasFreshAccessToken() ? this.#state.accessToken : this.#doRefresh();
     }
     if (refused === "other_client") {
       this.#logger.warn(
@@ -335,19 +334,17 @@ export class MalAuthManager {
     // restart: the emptied store owns the tokens, see the constructor; #refreshToken reads only
     // the state). Logged: it ends the login, and the log says what a restart will find on disk.
     this.#state = { accessToken: "", refreshToken: "", expiresAt: 0 };
+    // Where the refused token may still be, rather than a guess at what a restart will find.
     const failure = this.#persist();
-    const path = this.#store?.path;
-    const onDisk = !path
-      ? "nothing is stored, so a restart starts from the env tokens again"
-      : !failure
-        ? `cleared ${path}`
-        : existsSync(path)
-          ? `could not empty ${path} (${failure}): it still holds the old token, which a ` +
-            "restart would send again — delete the file"
-          : `could not write ${path} (${failure}), so a restart starts from ` +
-            "MAL_REFRESH_TOKEN/MAL_ACCESS_TOKEN again — remove them from the env";
+    const where = !this.#store
+      ? "it was only held in memory"
+      : failure
+        ? `could not save that to ${this.#store.path} (${failure}), so a restart may send the ` +
+          "refused token again: remove it from that file (if it still holds it) and from " +
+          "MAL_REFRESH_TOKEN (if set)"
+        : `cleared ${this.#store.path}`;
     this.#logger.warn(
-      `MyAnimeList rejected the refresh token (${err.message}); ${onDisk}. Run login_mal.`,
+      `MyAnimeList rejected the refresh token (${err.message}); ${where}. Run login_mal.`,
     );
     // MAL's verdict reaches the agent as "The request was rejected as invalid" — no hint that
     // re-authorizing is the fix — so restate it as `unauthorized`, which carries the login_mal
@@ -514,8 +511,7 @@ export class MalAuthManager {
       refreshToken: res.refresh_token ?? "",
       expiresAt: Date.now() + (res.expires_in ?? 0) * 1000,
     };
-    const failure = this.#persist();
-    const warning = failure ? this.#warnUnsaved(failure) : undefined;
+    const warning = this.#savePair();
     // A newer login_mal may have started while this exchange was in flight. The token is good
     // either way, but that login's listener and verifier are not ours to close.
     if (this.#pendingLogin === pending) this.#abandonPendingLogin();
