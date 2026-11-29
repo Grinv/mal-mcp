@@ -262,9 +262,12 @@ export class MalAuthManager {
     return raceAbort(this.#refreshing, signal);
   }
 
-  async #doRefresh(): Promise<string> {
+  async #doRefresh(retried = false): Promise<string> {
     // Another process sharing the store may have refreshed already; its token is as good as ours.
-    if (this.#adoptStoreUpdate() && this.#hasFreshAccessToken()) return this.#state.accessToken;
+    // (A retry has just adopted from the store: no need to read it again.)
+    if (!retried && this.#adoptStoreUpdate() && this.#hasFreshAccessToken()) {
+      return this.#state.accessToken;
+    }
     const refreshToken = this.#refreshToken();
     // A different #state object later means a login landed meanwhile (checked below).
     const before = this.#state;
@@ -296,7 +299,7 @@ export class MalAuthManager {
     // replacement can happen during a refresh, as #adoptIfEmptyHanded only runs when there is
     // nothing to refresh with).
     if (this.#state !== before) return this.#state.accessToken;
-    if ("err" in outcome) return this.#refreshFailed(outcome.err);
+    if ("err" in outcome) return this.#refreshFailed(outcome.err, refreshToken, retried);
     this.#state = {
       accessToken: outcome.res.access_token,
       refreshToken: outcome.res.refresh_token ?? refreshToken,
@@ -312,16 +315,31 @@ export class MalAuthManager {
    *  log the user out: an outage (a 5xx, a dropped connection, a 200 whose body isn't a token) or
    *  `invalid_client` (a wrong MAL_CLIENT_ID — fix the env var and the stored token still
    *  works). */
-  async #refreshFailed(err: ApiError): Promise<string> {
+  async #refreshFailed(err: ApiError, sent: string, retried: boolean): Promise<string> {
     const refused = refusedRefreshToken(err);
     if (!refused) throw err;
     // MAL rotates the refresh token on every use, so another process that spent this same token a
     // moment earlier makes ours fail; and one using the right Client ID may have logged in since.
     // If it saved a newer pair, carry on with that: wiping the store here would log it out too.
-    // This can't loop: each round needs a pair someone else saved during our request (our own
-    // saves are remembered in #storeRefreshToken).
+    // One retry per call: how often others rotate isn't ours to bound (another build, a broken
+    // pair), and the refresh is shared, so a loop would hang every waiting call. If the retry
+    // is refused too while yet another pair arrived, that pair is kept and the call says so.
     if (this.#adoptStoreUpdate()) {
-      return this.#hasFreshAccessToken() ? this.#state.accessToken : this.#doRefresh();
+      if (this.#hasFreshAccessToken()) return this.#state.accessToken;
+      if (!retried) return this.#doRefresh(true);
+      this.#logger.warn(
+        "MyAnimeList refused the refresh token again while other processes kept renewing the " +
+          "shared login; kept their newest pair",
+      );
+      // Retryable: the kept pair answers the next call.
+      throw new ApiError({
+        code: "unauthorized",
+        message: `Refresh token refused twice while the shared login was being renewed: ${err.message}`,
+        status: err.status,
+        retryable: true,
+        hint: "refresh_contended",
+        cause: err,
+      });
     }
     if (refused === "other_client") {
       this.#logger.warn(
@@ -332,16 +350,24 @@ export class MalAuthManager {
     // Drop the dead token so the next personal-list call fails fast with the same advice instead
     // of replaying this exchange against MAL every time (nothing re-supplies it, not even a
     // restart: the emptied store owns the tokens, see the constructor; #refreshToken reads only
-    // the state). Logged: it ends the login, and the log says what a restart will find on disk.
+    // the state). Logged: it ends the login, and where the refused login may still be found.
     this.#state = { accessToken: "", refreshToken: "", expiresAt: 0 };
-    // Where the refused token may still be, rather than a guess at what a restart will find.
     const failure = this.#persist();
+    // The env tokens are named only when they are the refused login: a restart with no token file
+    // seeds from them again. (An env access token goes with it: same login, and it would read as
+    // ready.)
+    const env =
+      sent === this.#auth.refreshToken
+        ? ["MAL_REFRESH_TOKEN", ...(this.#auth.accessToken ? ["MAL_ACCESS_TOKEN"] : [])].join(
+            " and ",
+          )
+        : undefined;
     const where = !this.#store
-      ? "it was only held in memory"
+      ? `nothing is stored${env ? `, so a restart seeds from ${env} again: remove it` : ""}`
       : failure
         ? `could not save that to ${this.#store.path} (${failure}), so a restart may send the ` +
-          "refused token again: remove it from that file (if it still holds it) and from " +
-          "MAL_REFRESH_TOKEN (if set)"
+          `refused token again: remove it from that file (if it still holds it)` +
+          (env ? ` and from ${env}` : "")
         : `cleared ${this.#store.path}`;
     this.#logger.warn(
       `MyAnimeList rejected the refresh token (${err.message}); ${where}. Run login_mal.`,

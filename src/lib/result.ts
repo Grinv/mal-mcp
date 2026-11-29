@@ -178,6 +178,12 @@ const HINTS: Record<ApiErrorHint, { text: string; replacesAdvice?: true }> = {
       "set the Client ID it was issued for, or run login_mal to log in with this one.",
     replacesAdvice: true,
   },
+  refresh_contended: {
+    text:
+      "Other mal-mcp processes renewed the shared MyAnimeList login while this call ran; their " +
+      "newest login was kept, so a retry should work.",
+    replacesAdvice: true,
+  },
   no_login_in_progress: { text: "No login is in progress: run login_mal first." },
   client_id_rejected: {
     text: `${CLIENT_ID_UNKNOWN} Logging in again won't help until it's fixed; a stored login is kept.`,

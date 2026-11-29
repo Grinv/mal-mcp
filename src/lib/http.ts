@@ -224,14 +224,15 @@ async function toHttpError(res: Response, credential?: Credential): Promise<ApiE
   // half is no longer its value, and nothing downstream could mask it (errors.ts redact).
   const reason = body?.message ? redact(body.message).slice(0, 500) || undefined : undefined;
   const hint = body?.hint ? redact(body.hint).slice(0, 500) || undefined : undefined;
-  // The error code decides verdicts (malAuth.ts), so the log names it next to a stated reason;
-  // with no reason or hint, the raw body (it may carry e.g. RFC 6749's error_description).
+  // The error code decides verdicts (malAuth.ts), so the log always names it first; with no
+  // reason or hint, the raw body follows (it may carry e.g. RFC 6749's error_description).
   const errorCode = body?.error ? redact(body.error).slice(0, 100) : undefined;
   const stated =
     reason || hint
       ? [errorCode && `${errorCode}:`, reason, hint && `(${hint})`].filter(Boolean).join(" ")
       : "";
-  const logged = stated || redact(raw).slice(0, 500);
+  const logged =
+    stated || [errorCode && `${errorCode}:`, redact(raw).slice(0, 500)].filter(Boolean).join(" ");
   const retryAfter = parseRetryAfter(res.headers.get("retry-after"));
   return new ApiError({
     code,

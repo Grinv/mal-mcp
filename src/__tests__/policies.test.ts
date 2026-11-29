@@ -214,9 +214,10 @@ for (const [label, reply, dead, hint] of VERDICTS) {
 
 // The dead-verdict warning never claims "cleared" for a save that failed, and doesn't guess what a
 // restart will find: it says where the refused token may still be (the file, the env).
-for (const [label, hadFile] of [
-  ["a token file that couldn't be emptied", true],
-  ["no token file, and none could be written", false],
+for (const [label, hadFile, envToken] of [
+  ["a token file that couldn't be emptied", true, "R"],
+  ["no token file, and none could be written", false, "R"],
+  ["a token file that couldn't be emptied, refused token not the env one", true, "R-env-spent"],
 ] as const) {
   test(
     `logs: a dead verdict with ${label} says where the refused token may remain`,
@@ -247,7 +248,7 @@ for (const [label, hadFile] of [
       );
       const logger = recordingLogger();
       const client = new MalClient(
-        loadConfig({ MAL_CLIENT_ID: "cid", HTTP_RETRIES: "0", MAL_REFRESH_TOKEN: "R" }),
+        loadConfig({ MAL_CLIENT_ID: "cid", HTTP_RETRIES: "0", MAL_REFRESH_TOKEN: envToken }),
         logger,
         new TokenStore(storePath, logger),
       );
@@ -255,16 +256,20 @@ for (const [label, hadFile] of [
       const log = logger.lines.join("\n");
       assert.match(
         log,
-        /could not save that to .*may send the refused token again: remove it from that file .* and from MAL_REFRESH_TOKEN/,
+        /could not save that to .*may send the refused token again: remove it from that file/,
       );
+      // The env is named only when its token is the one refused.
+      assert.equal(/MAL_REFRESH_TOKEN/.test(log), envToken === "R", log);
       assert.doesNotMatch(log, /it works for now|; cleared /);
     },
   );
 }
 
-// Other processes may rotate the token while each of our refreshes is in flight: every newer pair
-// they save is taken over, and the same call goes on with it (never wiped, never a raw refusal).
-test("token state: pairs saved during each refused refresh are taken over until one works", async (t) => {
+// Other processes may rotate the token while our refresh and its one retry are in flight: each
+// newer pair is taken over and kept (never wiped); past the retry the call stops with a
+// retryable error instead of chasing them (the refresh is shared: a loop would hang every
+// waiting call), and the next call uses the kept pair.
+test("token state: a refusal on the retry keeps the pair saved meanwhile and says to retry", async (t) => {
   const storePath = join(tmpdir(), `mal-mcp-policy-${randomUUID()}.json`);
   t.after(() => rmSync(storePath, { force: true }));
   const store = new TokenStore(storePath, silentLogger());
@@ -297,9 +302,24 @@ test("token state: pairs saved during each refused refresh are taken over until 
     silentLogger(),
     store,
   );
-  assert.equal((await client.getMyUserInfo()).name, "me");
+  const err = await client.getMyUserInfo().then(
+    () => undefined,
+    (e: unknown) => e as ApiError,
+  );
+  assert.equal(err?.hint, "refresh_contended");
+  assert.equal(err.retryable, true);
+  assert.match(
+    toProblem(err, silentLogger()).detail,
+    /newest login was kept, so a retry should work/,
+  );
+  assert.deepEqual(posted, ["R1", "R2"]);
+  assert.equal(
+    (JSON.parse(readFileSync(storePath, "utf8")) as TokenState).refreshToken,
+    "R3",
+    "kept",
+  );
+  assert.equal((await client.getMyUserInfo()).name, "me", "the next call uses the kept pair");
   assert.deepEqual(posted, ["R1", "R2", "R3"]);
-  assert.equal((JSON.parse(readFileSync(storePath, "utf8")) as TokenState).refreshToken, "R4");
 });
 
 test("logs: each row of the policy table", async (t) => {
