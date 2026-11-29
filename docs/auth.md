@@ -73,10 +73,7 @@ refresh token on each refresh; the rotated one is written back.
 Every MCP client starts its own server process, and they all share this one
 file: log in once and a process without a working token of its own picks it up
 (a process re-reads the file before refreshing, after MAL rejects a refresh, and
-whenever it has no usable token). Refreshes take turns: a process holds
-`tokens.json.lock` while it renews the token, so two never spend the same
-refresh token (the file exists only during a refresh; one left by a process that
-died is cleared). If the file can't be written, the login or refresh still works for the
+whenever it has no usable token). If the file can't be written, the login or refresh still works for the
 running process, but the token won't survive a restart — `submit_mal_redirect`
 and the callback page say so.
 

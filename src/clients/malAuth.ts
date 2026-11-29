@@ -253,10 +253,7 @@ export class MalAuthManager {
     // Coalesce concurrent refreshes into one in-flight request.
     // Shared by every waiting call, so it runs under no caller's signal (lib/cancel.ts).
     this.#refreshing ??= callSignal
-      // Under the store's cross-process lock: the token is shared and rotates on every use.
-      .run(undefined, () =>
-        this.#store ? this.#store.withLock(() => this.#doRefresh()) : this.#doRefresh(),
-      )
+      .run(undefined, () => this.#doRefresh())
       .finally(() => {
         this.#refreshing = undefined;
       });
