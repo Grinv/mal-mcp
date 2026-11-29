@@ -37,6 +37,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Keep a refresh token MyAnimeList refuses because it was issued under a different `MAL_CLIENT_ID`, and say so, instead of discarding it as expired; log when a refused refresh token ends the login.
 - Exclude R+ and Rx anime from `sfw: true` results served by the official-API fallback, as Tenrai does: MyAnimeList marks some of them safe.
 - Say why the personal-list tools can't run — no `MAL_CLIENT_ID`, no login yet, a saved login MyAnimeList refused to renew, or an unreadable token file — instead of one text telling the user to register an app and set `MAL_CLIENT_ID` even when both were done.
+- Take turns renewing the shared MyAnimeList login: server processes started by different MCP clients no longer spend each other's refresh token when they refresh at the same moment.
 - Tell the agent to fix `MAL_CLIENT_ID` when MyAnimeList rejects it: at login or refresh instead of to log in again, and when it is why the official-API fallback couldn't cover a Tenrai outage.
 - Don't send a personal-list update whose call was cancelled before it (or its retry) went out.
 - Explain a bad `submit_mal_redirect` paste (access denied, no `code`, blank) or a redirect from an earlier `login_mal` attempt, instead of reporting an internal error or a bare "rejected as invalid".

@@ -12,7 +12,9 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { chmodSync, utimesSync } from "node:fs";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { TokenStore, defaultTokenStorePath, type TokenState } from "../lib/tokenStore.ts";
 import { silentLogger } from "./helpers.ts";
@@ -192,3 +194,80 @@ test("defaultTokenStorePath falls back to the home directory", () => {
   assert.match(path, /mal-mcp/);
   assert.match(path, /tokens\.json$/);
 });
+
+// The store's cross-process lock (AGENTS.md "Token state"): held exclusively, broken when its
+// holder is gone, never blocking a refresh when it can't be created.
+function lockSetup() {
+  const dir = mkdtempSync(join(tmpdir(), "mal-mcp-lock-"));
+  const path = join(dir, "tokens.json");
+  return { dir, path, lock: `${path}.lock`, store: () => new TokenStore(path, silentLogger()) };
+}
+const pending = (p: Promise<unknown>) =>
+  Promise.race([p.then(() => false), new Promise((r) => setTimeout(() => r(true), 300))]);
+
+test("withLock: a second holder waits until the first releases", async (t) => {
+  const { dir, store } = lockSetup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const order: string[] = [];
+  let release!: () => void;
+  const first = store().withLock(async () => {
+    order.push("first in");
+    await new Promise<void>((r) => (release = r));
+    order.push("first out");
+  });
+  await new Promise((r) => setTimeout(r, 20));
+  const second = store().withLock(async () => {
+    order.push("second in");
+  });
+  assert.equal(await pending(second), true, "waits while the first holds it");
+  release();
+  await Promise.all([first, second]);
+  assert.deepEqual(order, ["first in", "first out", "second in"]);
+});
+
+test("withLock: a lock whose process on this host is gone is broken at once", async (t) => {
+  const { dir, lock, store } = lockSetup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dead = spawnSync(process.execPath, ["-e", ""]).pid!; // exited by now
+  writeFileSync(lock, JSON.stringify({ id: "x", pid: dead, host: hostname() }));
+  assert.equal(await pending(store().withLock(async () => {})), false);
+});
+
+test("withLock: another host's lock is broken only once it is stale", async (t) => {
+  const { dir, lock, store } = lockSetup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(lock, JSON.stringify({ id: "x", pid: 1, host: "elsewhere" }));
+  const waiting = store().withLock(async () => {});
+  assert.equal(await pending(waiting), true, "a fresh lock from elsewhere is honored");
+  const old = new Date(Date.now() - 6 * 60_000);
+  utimesSync(lock, old, old);
+  await waiting;
+});
+
+test("withLock: releasing never removes a lock someone else holds now", async (t) => {
+  const { dir, lock, store } = lockSetup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  await store().withLock(async () => {
+    // Broken as stale and taken over by another process while we still ran.
+    writeFileSync(lock, JSON.stringify({ id: "theirs", pid: process.pid, host: hostname() }));
+  });
+  assert.match(readFileSync(lock, "utf8"), /theirs/);
+});
+
+test(
+  "withLock: a lock that can't be created doesn't block the refresh",
+  { skip: process.platform === "win32" || process.getuid?.() === 0 },
+  async (t) => {
+    const { dir, store } = lockSetup();
+    t.after(() => {
+      chmodSync(dir, 0o700);
+      rmSync(dir, { recursive: true, force: true });
+    });
+    chmodSync(dir, 0o500);
+    let ran = false;
+    await store().withLock(async () => {
+      ran = true;
+    });
+    assert.equal(ran, true);
+  },
+);

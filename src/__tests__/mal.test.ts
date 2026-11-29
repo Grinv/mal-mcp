@@ -788,6 +788,36 @@ describe("token store shared by several server processes", () => {
     return { storePath, endpoint, client };
   }
 
+  // The root of the shared-token races: two processes refreshing at once. The store's lock
+  // serializes them, so MAL sees the token spent once and never refuses the second.
+  test("two processes refreshing at once send the shared token once", async (t) => {
+    const storePath = tempStorePath("shared-lock");
+    rmSync(storePath, { force: true });
+    t.after(() => rmSync(storePath, { force: true }));
+    new TokenStore(storePath, silentLogger()).save({
+      accessToken: "a0",
+      refreshToken: "r0",
+      expiresAt: 0,
+    });
+    const endpoint = rotatingTokenEndpoint();
+    installFetch(
+      t,
+      mockFetch(async (url, init) => {
+        if (!url.includes("/oauth2/token")) return jsonResponse({ id: 1, name: "tester" });
+        await new Promise((r) => setTimeout(r, 30)); // slow enough for the two to overlap
+        return endpoint.handler(String(init?.body ?? ""));
+      }),
+    );
+    const config = loadConfig({ MAL_CLIENT_ID: "id", HTTP_RETRIES: "0" });
+    const proc = () =>
+      new MalClient(config, silentLogger(), new TokenStore(storePath, silentLogger()));
+    const [a, b] = await Promise.all([proc().getMyUserInfo(), proc().getMyUserInfo()]);
+    assert.equal(a.name, "tester");
+    assert.equal(b.name, "tester");
+    assert.deepEqual(endpoint.posted, ["r0"], "the second took over the first's pair");
+    assert.equal((JSON.parse(readFileSync(storePath, "utf8")) as TokenState).refreshToken, "r1");
+  });
+
   test("a process that starts with an outdated token takes over the one another process saved", async (t) => {
     const { storePath, endpoint, client } = sharedSetup(t, "shared-adopt");
     const a = client();

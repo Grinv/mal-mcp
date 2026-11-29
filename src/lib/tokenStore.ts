@@ -2,9 +2,11 @@
 // silent-refresh flow survives restarts. MAL rotates the refresh token on each
 // refresh, so we must write the new one back. The file is created 0600 inside
 // the user's OS config directory.
-import { mkdirSync, readFileSync, rmSync, writeFileSync, renameSync } from "node:fs";
-import { homedir, platform } from "node:os";
+import { randomUUID } from "node:crypto";
+import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync, renameSync } from "node:fs";
+import { homedir, hostname, platform } from "node:os";
 import { dirname, join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { Logger } from "./logger.ts";
 import { secret } from "./errors.ts";
 
@@ -13,6 +15,18 @@ export interface TokenState {
   refreshToken: string;
   /** Epoch milliseconds at which the access token expires. */
   expiresAt: number;
+}
+
+// A lock older than this is taken to be a dead holder's, wherever it ran (a refresh is one token
+// request: TOKEN_TIMEOUT_MS plus its retries stays well under it). One left by a process of this
+// host that is gone is broken at once.
+const LOCK_STALE_MS = 5 * 60_000;
+const LOCK_POLL_MS = 100;
+
+interface LockOwner {
+  id: string;
+  pid: number;
+  host: string;
 }
 
 export class TokenStore {
@@ -63,6 +77,48 @@ export class TokenStore {
     }
   }
 
+  /** Run `fn` holding the store's cross-process lock (`<path>.lock`, created exclusively, which
+   *  is atomic on every platform), so one process at a time spends the shared refresh token: MAL
+   *  rotates it on every use, and two processes refreshing at once would have one spend the
+   *  other's. A lock that can't be created at all (an unwritable directory) doesn't block the
+   *  refresh: it runs unlocked, warned. */
+  async withLock<T>(fn: () => Promise<T>): Promise<T> {
+    const release = await this.#lock();
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  }
+
+  async #lock(): Promise<() => void> {
+    const lock = `${this.#path}.lock`;
+    const owner: LockOwner = { id: randomUUID(), pid: process.pid, host: hostname() };
+    for (;;) {
+      try {
+        mkdirSync(dirname(lock), { recursive: true, mode: 0o700 });
+        writeFileSync(lock, JSON.stringify(owner), { flag: "wx", mode: 0o600 });
+        // Released only while it is still ours: a waiter may have broken it as stale.
+        return () => {
+          if (readOwner(lock)?.id === owner.id) rmSync(lock, { force: true });
+        };
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException).code;
+        if (code !== "EEXIST") {
+          this.#logger.warn(`can't lock ${lock} (${code}); refreshing without the lock`);
+          return () => {};
+        }
+      }
+      const held = readOwner(lock);
+      if (held && isStale(lock, held)) {
+        // Re-checked just before removing, so a lock someone else has just taken survives.
+        if (readOwner(lock)?.id === held.id) rmSync(lock, { force: true });
+        continue;
+      }
+      await sleep(LOCK_POLL_MS);
+    }
+  }
+
   save(state: TokenState): void {
     // POSIX modes restrict access on macOS/Linux. Windows ignores them (the
     // file inherits directory ACLs) — best effort, no error there.
@@ -88,6 +144,35 @@ export class TokenStore {
       rmSync(tmp, { force: true });
       throw err;
     }
+  }
+}
+
+/** The lock's owner, or undefined while it is gone or still being written. */
+function readOwner(lock: string): LockOwner | undefined {
+  try {
+    const owner = JSON.parse(readFileSync(lock, "utf8")) as Partial<LockOwner>;
+    return typeof owner.id === "string" &&
+      typeof owner.pid === "number" &&
+      typeof owner.host === "string"
+      ? (owner as LockOwner)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function isStale(lock: string, owner: LockOwner): boolean {
+  try {
+    if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) return true;
+  } catch {
+    return false; // gone: the next attempt takes it
+  }
+  if (owner.host !== hostname()) return false;
+  try {
+    process.kill(owner.pid, 0); // signal 0: only asks whether the process exists
+    return false;
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === "ESRCH";
   }
 }
 
