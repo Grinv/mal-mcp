@@ -1,4 +1,4 @@
-// One row per edge case in AGENTS.md's "Policies and their edge cases" tables (cancellation's rows
+// One row per edge case in docs/policies.md's tables (cancellation's rows
 // are tested where cancellation lives: http, cache, rateLimit, singleflight and mal tests). A new
 // edge case is decided in that table first, then gets its row here.
 import { inspect } from "node:util";

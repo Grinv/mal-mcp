@@ -35,7 +35,7 @@ type PersistOptions = { login: true } | { login?: false; stored: ReturnType<Toke
 const UNUSABLE_STORE = "this build can't read the file there, and only login_mal replaces it";
 
 // MAL always sends all three (live, logins and refreshes): one missing is a bad_response, never a
-// pair that can't be refreshed or reads as expired (AGENTS.md "Unreadable response").
+// pair that can't be refreshed or reads as expired (docs/policies.md "Unreadable response").
 const TokenResponseSchema = z.looseObject({
   access_token: z.string().min(1),
   refresh_token: z.string().min(1),

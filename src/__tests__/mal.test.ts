@@ -780,7 +780,7 @@ describe("token store shared by several server processes", () => {
   // Compare before writing: a login another process saved while our refresh was in flight wins,
   // instead of being overwritten by our refreshed (older) login.
   // What another process writes to the store while our refresh is in flight. Each must survive
-  // (AGENTS.md "Token state"); this call answers with the token it just got, and a readable pair
+  // (docs/policies.md "Token state"); this call answers with the token it just got, and a readable pair
   // serves the next call.
   const fresh = Date.now() + 3_600_000;
   const SAVED_MEANWHILE: { name: string; write: string; next?: string }[] = [
