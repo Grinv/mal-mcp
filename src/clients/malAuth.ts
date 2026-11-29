@@ -28,16 +28,14 @@ const REFRESH_SKEW_MS = 60_000;
 // the port and the PKCE verifier back the same session rather than at process exit.
 const LOGIN_TTL_MS = 10 * 60_000;
 
-// MAL always sends all three (live, logins and refreshes): one missing is a bad_response, never a
-// pair that can't be refreshed or reads as expired (AGENTS.md "Unreadable response").
-// What to save against: a login replaces any file; the rest check the caller's own read of it.
-interface PersistOptions {
-  login?: boolean;
-  stored?: ReturnType<TokenStore["load"]>;
-}
+// What to save against: a login replaces any file; anything else passes its own read of the file
+// just before (undefined: no file), so one read decides and there is no gap before the save.
+type PersistOptions = { login: true } | { login?: false; stored: ReturnType<TokenStore["load"]> };
 
 const UNUSABLE_STORE = "this build can't read the file there, and only login_mal replaces it";
 
+// MAL always sends all three (live, logins and refreshes): one missing is a bad_response, never a
+// pair that can't be refreshed or reads as expired (AGENTS.md "Unreadable response").
 const TokenResponseSchema = z.looseObject({
   access_token: z.string().min(1),
   refresh_token: z.string().min(1),
@@ -202,15 +200,11 @@ export class MalAuthManager {
 
   /** Save the token state; returns why it failed. Never throws: a failed write must not turn a
    *  successful refresh or login into an error (the tokens are valid and in memory). What a
-   *  failure means depends on what was saved, so the caller words it. `stored` is the caller's
-   *  own read of the file just before, so there is one read and no gap between check and save. */
-  #persist({
-    login = false,
-    stored = login ? undefined : this.#store?.load(),
-  }: PersistOptions = {}): string | undefined {
+   *  failure means depends on what was saved, so the caller words it. */
+  #persist(opts: PersistOptions): string | undefined {
     if (!this.#store) return undefined;
     // A file this build can't read may be another build's live tokens: only a login replaces it.
-    if (!login && stored === "unusable") return UNUSABLE_STORE;
+    if (!opts.login && opts.stored === "unusable") return UNUSABLE_STORE;
     try {
       this.#store.save(this.#state);
       this.#storeAccessToken = this.#state.accessToken;
@@ -222,7 +216,7 @@ export class MalAuthManager {
 
   /** Save a working pair. A failure is logged and returned for login to show: the tokens work
    *  for now, but won't survive a restart. */
-  #savePair(opts?: PersistOptions): string | undefined {
+  #savePair(opts: PersistOptions): string | undefined {
     const failure = this.#persist(opts);
     if (!failure) return undefined;
     const warning =
@@ -323,15 +317,15 @@ export class MalAuthManager {
     // saving ours over it would undo that login for every process. Optimistic, not atomic (fs
     // has no compare-and-swap, Node no cross-process lock); the window is this read to the save.
     // (Most often a sibling process that refreshed the same login at the same time: MAL accepts
-    // both, and either pair works.) Like every adoption: a stale one is refreshed, once.
+    // both, and either pair works.) That pair serves later calls; this call answers with the token
+    // it just got, which works — so nothing here can fail or log anyone out, whatever that pair is.
     const stored = this.#store?.load();
     if (this.#adoptStoreUpdate(stored)) {
       this.#logger.info(
-        "kept the MyAnimeList token pair another server process saved during this refresh " +
-          "(its refresh, or a new login)",
+        "another server process saved a MyAnimeList token pair during this refresh (its refresh, " +
+          "or a new login); kept it for later calls",
       );
-      const answers = this.#hasFreshAccessToken() || retried || !this.#canRefresh();
-      return answers ? this.#state.accessToken : this.#doRefresh(true);
+      return outcome.res.access_token;
     }
     this.#state = {
       accessToken: outcome.res.access_token,
