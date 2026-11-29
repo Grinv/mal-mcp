@@ -540,12 +540,7 @@ export class MalAuthManager {
       refreshToken: res.refresh_token ?? "",
       expiresAt: Date.now() + (res.expires_in ?? 0) * 1000,
     };
-    // Saved under the store's lock, so a refresh another process is running can't overwrite this
-    // newer login afterwards. #state is set first: this process's own refresh, if one is in
-    // flight, yields to it (it checks #state) and holds the lock only until then.
-    const warning = this.#store
-      ? await this.#store.withLock(async () => this.#savePair())
-      : this.#savePair();
+    const warning = this.#savePair();
     // A newer login_mal may have started while this exchange was in flight. The token is good
     // either way, but that login's listener and verifier are not ours to close.
     if (this.#pendingLogin === pending) this.#abandonPendingLogin();

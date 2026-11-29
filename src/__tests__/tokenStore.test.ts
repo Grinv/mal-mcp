@@ -4,20 +4,20 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  chmodSync,
   mkdtempSync,
   mkdirSync,
   readFileSync,
   readdirSync,
   rmSync,
   statSync,
-  utimesSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { chmodSync, utimesSync } from "node:fs";
+import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { TokenStore, defaultTokenStorePath, type TokenState } from "../lib/tokenStore.ts";
-import { recordingLogger, silentLogger } from "./helpers.ts";
+import { silentLogger } from "./helpers.ts";
 import { createLogger, type Logger } from "../lib/logger.ts";
 
 // POSIX modes are advisory on Windows (the file inherits directory ACLs), so the permission
@@ -225,43 +225,23 @@ test("withLock: a second holder waits until the first releases", async (t) => {
   assert.deepEqual(order, ["first in", "first out", "second in"]);
 });
 
-test("withLock: a lock older than the wait is a dead holder's, whatever it holds", async (t) => {
+test("withLock: a lock whose process on this host is gone is broken at once", async (t) => {
   const { dir, lock, store } = lockSetup();
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  writeFileSync(lock, ""); // a holder that died between creating and writing it
+  const dead = spawnSync(process.execPath, ["-e", ""]).pid!; // exited by now
+  writeFileSync(lock, JSON.stringify({ id: "x", pid: dead, host: hostname() }));
+  assert.equal(await pending(store().withLock(async () => {})), false);
+});
+
+test("withLock: another host's lock is broken only once it is stale", async (t) => {
+  const { dir, lock, store } = lockSetup();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(lock, JSON.stringify({ id: "x", pid: 1, host: "elsewhere" }));
+  const waiting = store().withLock(async () => {});
+  assert.equal(await pending(waiting), true, "a fresh lock from elsewhere is honored");
   const old = new Date(Date.now() - 6 * 60_000);
   utimesSync(lock, old, old);
-  assert.equal(await pending(store().withLock(async () => {})), false, "taken at once");
-});
-
-test("withLock: a fresh lock is waited for, and taken once it is older than the wait", async (t) => {
-  const { dir, path, lock } = lockSetup();
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  writeFileSync(lock, "a holder that never releases");
-  const waiting = new TokenStore(path, silentLogger(), 400).withLock(async () => {});
-  assert.equal(await pending(waiting), true, "honored while fresh");
-  await waiting; // past 400 ms it is taken to be a dead holder's
-});
-
-// A lock others keep retaking never ages: the wait itself is bounded, then the work runs unlocked
-// (the refusal path keeps that safe), and their lock is left alone.
-test("withLock: a lock that never frees up is waited for only so long", async (t) => {
-  const { dir, path, lock } = lockSetup();
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  writeFileSync(lock, "busy");
-  const busy = setInterval(() => {
-    const now = new Date();
-    utimesSync(lock, now, now);
-  }, 20);
-  t.after(() => clearInterval(busy));
-  const logger = recordingLogger();
-  let ran = false;
-  await new TokenStore(path, logger, 200).withLock(async () => {
-    ran = true;
-  });
-  assert.equal(ran, true);
-  assert.ok(logger.lines.some((l) => /going ahead without the lock/.test(l)));
-  assert.equal(readFileSync(lock, "utf8"), "busy", "not ours to remove");
+  await waiting;
 });
 
 test("withLock: releasing never removes a lock someone else holds now", async (t) => {
@@ -269,9 +249,9 @@ test("withLock: releasing never removes a lock someone else holds now", async (t
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   await store().withLock(async () => {
     // Broken as stale and taken over by another process while we still ran.
-    writeFileSync(lock, "theirs");
+    writeFileSync(lock, JSON.stringify({ id: "theirs", pid: process.pid, host: hostname() }));
   });
-  assert.equal(readFileSync(lock, "utf8"), "theirs");
+  assert.match(readFileSync(lock, "utf8"), /theirs/);
 });
 
 test(
