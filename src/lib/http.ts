@@ -81,10 +81,10 @@ export class HttpClient {
     // wait (the rate-limit queue, retry backoff) and stops a new attempt from going out, for any
     // method: a non-GET whose call was cancelled before an attempt was sent isn't sent (it would
     // change the user's data for nobody). Only a GET's own in-flight attempt is abandoned with it
-    // (RFC 9110: safe). A sent non-GET always gets its answer: every refresh issues a new
-    // token pair, so an aborted token request would drop it — and log the user out on a server
-    // that revokes the used token (MAL doesn't today) (a timeout still ends it). A shared non-GET (the token refresh) runs
-    // under no caller's signal at all.
+    // (RFC 9110: safe). A sent non-GET always gets its answer (a timeout still ends it): every
+    // refresh issues a new token pair, so an aborted token request would drop it, and on a
+    // server that revokes the used token (MAL doesn't today) log the user out. A shared non-GET
+    // (the token refresh) runs under no caller's signal at all.
     const isGet = (options.method ?? "GET") === "GET";
     const call = options.signal ?? callSignal.getStore();
     const signal = isGet ? call : undefined;

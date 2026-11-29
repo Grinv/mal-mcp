@@ -11,7 +11,7 @@ import { ApiError, ToolError } from "../lib/errors.ts";
 import { callSignal } from "../lib/cancel.ts";
 import { TokenStore, type TokenState } from "../lib/tokenStore.ts";
 import { loadConfig } from "../config.ts";
-import { silentLogger, jsonResponse, mockFetch, installFetch } from "./helpers.ts";
+import { silentLogger, recordingLogger, jsonResponse, mockFetch, installFetch } from "./helpers.ts";
 
 // Unique per call: a fixed name let two runs at once read and wipe each other's token file.
 function tempStorePath(name: string): string {
@@ -792,8 +792,12 @@ describe("token store shared by several server processes", () => {
       answers: "new login",
     },
     {
-      name: "a pair whose access token reads as expired",
-      write: JSON.stringify({ accessToken: "A-login", refreshToken: "R-login", expiresAt: 0 }),
+      name: "a pair with no refresh token (an older build's login)",
+      write: JSON.stringify({
+        accessToken: "A-login",
+        refreshToken: "",
+        expiresAt: Date.now() + 3_600_000,
+      }),
       answers: "new login",
     },
     { name: "a file this build can't read", write: '{"v":99}', answers: "refreshed" },
@@ -831,6 +835,56 @@ describe("token store shared by several server processes", () => {
     });
   }
 
+  // Like every adoption, a pair whose access token reads as expired is refreshed with its own
+  // refresh token (once) rather than answering with a token MAL would refuse.
+  test("a stale pair another process saved meanwhile is refreshed, not overwritten", async (t) => {
+    const storePath = tempStorePath("cas-stale");
+    rmSync(storePath, { force: true });
+    t.after(() => rmSync(storePath, { force: true }));
+    new TokenStore(storePath, silentLogger()).save({
+      accessToken: "a0",
+      refreshToken: "r0",
+      expiresAt: Date.now() + 3_600_000, // looks fresh, but MAL answers 401: the refresh comes from withAuth's one retry
+    });
+    const posted: string[] = [];
+    installFetch(
+      t,
+      mockFetch((url, init) => {
+        if (url.includes("/oauth2/token")) {
+          const sent = new URLSearchParams(String(init?.body ?? "")).get("refresh_token")!;
+          posted.push(sent);
+          if (sent === "r0") {
+            new TokenStore(storePath, silentLogger()).save({
+              accessToken: "A-login",
+              refreshToken: "R-login",
+              expiresAt: 0,
+            });
+          }
+          return jsonResponse({
+            access_token: `a-${sent}`,
+            refresh_token: `n-${sent}`,
+            expires_in: 3600,
+          });
+        }
+        const auth = new Headers(init?.headers).get("authorization");
+        return auth === "Bearer a-R-login"
+          ? jsonResponse({ id: 1, name: "the login, refreshed" })
+          : jsonResponse({ error: "invalid_token" }, { status: 401 });
+      }),
+    );
+    const client = new MalClient(
+      loadConfig({ MAL_CLIENT_ID: "id", HTTP_RETRIES: "0" }),
+      silentLogger(),
+      new TokenStore(storePath, silentLogger()),
+    );
+    assert.equal((await client.getMyUserInfo()).name, "the login, refreshed");
+    assert.deepEqual(posted, ["r0", "R-login"]);
+    assert.equal(
+      (JSON.parse(readFileSync(storePath, "utf8")) as TokenState).refreshToken,
+      "n-R-login",
+    );
+  });
+
   test("a dead-token verdict leaves a file this build can't read as it is", async (t) => {
     const storePath = tempStorePath("dead-unusable");
     rmSync(storePath, { force: true });
@@ -847,9 +901,10 @@ describe("token store shared by several server processes", () => {
         return jsonResponse({ error: "invalid_grant" }, { status: 400 });
       }),
     );
+    const logger = recordingLogger();
     const client = new MalClient(
       loadConfig({ MAL_CLIENT_ID: "id", HTTP_RETRIES: "0" }),
-      silentLogger(),
+      logger,
       new TokenStore(storePath, silentLogger()),
     );
     await assert.rejects(
@@ -857,6 +912,9 @@ describe("token store shared by several server processes", () => {
       (e: ApiError) => e.hint === "refresh_token_rejected",
     );
     assert.equal(readFileSync(storePath, "utf8"), '{"v":99}');
+    // Not "remove the refused token from that file": it holds another build's tokens.
+    assert.ok(logger.lines.some((l) => l.includes("as it is (this build can't read")));
+    assert.ok(!logger.lines.some((l) => l.includes("remove it from that file")));
   });
 
   // MAL always sends both (live): a reply without one is unreadable, and the stored pair is kept.
@@ -938,7 +996,9 @@ describe("token store shared by several server processes", () => {
       mockFetch(async (url, init) => {
         if (!url.includes("/oauth2/token")) return jsonResponse({ id: 1, name: "tester" });
         const res = endpoint.handler(String(init?.body ?? ""));
-        if (res.ok) await refusalHandled; // the success is held until the refusal is handled
+        // The success is held until the refusal is handled (bounded: a regression where nothing
+        // is refused fails the asserts below instead of hanging).
+        if (res.ok) await Promise.race([refusalHandled, new Promise((r) => setTimeout(r, 2000))]);
         return res;
       }),
     );
