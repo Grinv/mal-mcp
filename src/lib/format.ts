@@ -12,7 +12,7 @@
 // (lib/result.ts's jsonResult), so presentational choices (score 0, empty lists) are made here
 // explicitly; registerTools still checks every result against its outputSchema at runtime.
 import { z } from "zod";
-import { count, lenientArray, lenientDate, opt, responseList, text } from "./upstream.ts";
+import { count, lenientArray, lenientDate, opt, responseList, text, year } from "./upstream.ts";
 import type {
   animeDetailSchema,
   animeSummarySchema,
@@ -61,7 +61,6 @@ import type {
 // internal error. scripts/check-spec.ts compares these against Tenrai's OpenAPI spec (its
 // RAW_SOURCES list).
 
-const year = () => opt(z.int().min(1900).max(2100));
 /** A MAL id the output requires: an entry without one is malformed (it exists to be chained into
  *  another tool — see characterEntrySchema's comment in format.schemas.ts). */
 const id = () => z.int().positive();
@@ -199,7 +198,7 @@ export function nonEmpty<T>(items: T[] | undefined): T[] | undefined {
 
 // `||`, not `??`: an empty-string URL is no image either.
 function imageUrl(images: RawImages | undefined): string | undefined {
-  return images?.jpg?.large_image_url || images?.jpg?.image_url || undefined;
+  return images?.jpg?.large_image_url ?? images?.jpg?.image_url; // "" already reads as absent (text)
 }
 
 // Tenrai returns score 0 to mean "no score yet" (see docs "JSON Notes"); surface

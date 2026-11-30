@@ -10,7 +10,7 @@
 // outputSchema types the Tenrai shapers build — so the compiler holds the fallback to the same
 // shape as the primary.
 import { z } from "zod";
-import { count, lenientArray, opt, text } from "./upstream.ts";
+import { count, lenientArray, opt, text, year } from "./upstream.ts";
 import { names, nonEmpty, score, trimSynopsis } from "./format.ts";
 import type {
   animeDetailSchema,
@@ -243,7 +243,7 @@ const officialNodeBase = {
 
 export const officialAnimeNodeSchema = z.looseObject({
   ...officialNodeBase,
-  start_season: opt(z.looseObject({ year: opt(z.int().min(1900).max(2100)), season: text() })),
+  start_season: opt(z.looseObject({ year: year(), season: text() })),
   num_episodes: count(),
   rating: text(),
   studios: officialNamesSchema(),

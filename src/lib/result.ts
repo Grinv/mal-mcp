@@ -179,6 +179,10 @@ const HINTS: Record<ApiErrorHint, { text: string; replacesAdvice?: true }> = {
     replacesAdvice: true,
   },
   no_login_in_progress: { text: "No login is in progress: run login_mal first." },
+  login_superseded: {
+    text: "A newer login_mal finished first and is the one in use; this older login was not used.",
+    replacesAdvice: true,
+  },
   client_id_rejected: {
     text: `${CLIENT_ID_UNKNOWN} Logging in again won't help until it's fixed; a stored login is kept.`,
     replacesAdvice: true,

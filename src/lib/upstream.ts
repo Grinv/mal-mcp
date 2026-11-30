@@ -30,6 +30,11 @@ export function text() {
   return opt(z.string().transform((s) => s || undefined));
 }
 
+/** An optional upstream year, within the range the tools accept (1900-2100). */
+export function year() {
+  return opt(z.int().min(1900).max(2100));
+}
+
 /** An optional upstream count (never negative). */
 export function count() {
   return opt(z.int().nonnegative());

@@ -1164,6 +1164,48 @@ describe("token store shared by several server processes", () => {
     assert.equal(client.loginState(), "ready");
   });
 
+  // The other pair's access token isn't trusted: its refresh token was spent by us, and after the
+  // app was revoked every token is dead — the call gets the verdict's advice, not a bare 401.
+  test("a dead verdict carrying on with another pair refreshes it, so a revoked app ends there", async (t) => {
+    const storePath = tempStorePath("dead-other-revoked");
+    rmSync(storePath, { force: true });
+    t.after(() => rmSync(storePath, { force: true }));
+    const older = { accessToken: "aP", refreshToken: "rP", expiresAt: Date.now() + 3_600_000 };
+    new TokenStore(storePath, silentLogger()).save(older);
+    let revoked = false;
+    installFetch(
+      t,
+      mockFetch((url, init) => {
+        if (url.includes("/oauth2/token")) {
+          return revoked
+            ? jsonResponse({ error: "invalid_grant" }, { status: 400 })
+            : jsonResponse({ access_token: "a1", refresh_token: "r1", expires_in: 3600 });
+        }
+        const auth = new Headers(init?.headers).get("authorization");
+        return !revoked && auth === "Bearer a1"
+          ? jsonResponse({ id: 1, name: "tester" })
+          : jsonResponse({ error: "invalid_token" }, { status: 401 });
+      }),
+    );
+    const store = new TokenStore(storePath, silentLogger());
+    const client = new MalClient(
+      loadConfig({ MAL_CLIENT_ID: "id", HTTP_RETRIES: "0" }),
+      silentLogger(),
+      store,
+    );
+    const save = t.mock.method(store, "save", () => {
+      throw new Error("EACCES");
+    });
+    // aP gets a 401 → refresh rP → a1/r1, whose save fails: the file keeps the older pair.
+    await client.getMyUserInfo();
+    save.mock.restore();
+    revoked = true; // the user revokes the app: every token is dead now
+    await assert.rejects(
+      client.getMyUserInfo(),
+      (e: ApiError) => e.hint === "refresh_token_rejected",
+    );
+  });
+
   // Every process sharing a file another process emptied (its dead verdict) reaches its own
   // verdict too: the log says the file was cleared, not that it holds another pair.
   test("a dead verdict over a file another process emptied logs it as cleared", async (t) => {
@@ -1566,7 +1608,8 @@ test("an older login's slow exchange doesn't replace a newer finished login", as
   const s2 = await stateOf();
   await client.submitRedirect(`http://localhost:${port}/callback?code=C2&state=${s2}`);
   releaseFirst();
-  assert.match((await first) ?? "", /newer login_mal finished first/);
+  // An error, not the "logged in, but not saved" warning the callback page and the tool show.
+  await assert.rejects(first, (e: ApiError) => e.hint === "login_superseded");
   assert.equal((await client.getMyUserInfo()).name, "A-C2");
   assert.equal((JSON.parse(readFileSync(storePath, "utf8")) as TokenState).refreshToken, "R-C2");
 });

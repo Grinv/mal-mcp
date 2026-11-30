@@ -374,7 +374,9 @@ export class MalAuthManager {
         `MyAnimeList rejected the refresh token (${err.message}); using the other pair in ` +
           `${this.#store?.path}`,
       );
-      return this.#hasFreshAccessToken() ? this.#state.accessToken : this.#doRefresh();
+      // Refreshed, not trusted: we already spent its refresh token, and its access token may be
+      // as dead as ours (a revoked app); a refusal here gives the call the verdict's advice.
+      return this.#doRefresh();
     }
     this.#state = NO_TOKENS;
     const failure = this.#persist({ stored });
@@ -559,11 +561,14 @@ export class MalAuthManager {
     });
     const res = await this.#tokenRequest(body);
     secret(res.access_token, res.refresh_token);
+    // An error, not the warning channel (that one means "logged in, but not saved").
     if (this.#loginFinished > pending.seq) {
-      const notice =
-        "A newer login_mal finished first and is the one in use; this one was not saved.";
-      this.#logger.info(`login_mal: ${notice}`);
-      return notice;
+      this.#logger.info("login_mal: a newer login finished first; this older one was not used");
+      throw new ApiError({
+        code: "bad_request",
+        message: "A newer login_mal finished first; this older one was not used.",
+        hint: "login_superseded",
+      });
     }
     this.#loginFinished = pending.seq;
     this.#state = {
