@@ -94,7 +94,9 @@ npm test               # node:test over src/**/*.test.ts (native type stripping,
 npm run test:coverage  # same, with coverage (gate: ~80%)
 npm run lint           # eslint
 npm run format         # prettier --write
-npm run check:api      # live upstream health-check (network)
+npm run check:api      # live upstream health-check + the upstream behaviour tool descriptions
+                       # state (network; gates releases; MAL claims need MAL_CLIENT_ID/
+                       # MAL_ACCESS_TOKEN, else skipped)
 npm run check:spec     # Tenrai shapers vs notes/tenrai-openapi-spec.json (run after refreshing it)
 ```
 

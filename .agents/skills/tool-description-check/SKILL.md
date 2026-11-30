@@ -47,7 +47,13 @@ Purpose — double-check those two first on any new or edited tool.
      in, confirming `update_my_anime_status`'s "fields you omit are left
      unchanged" claim).
 
-   If you can't tick one of these, don't write the claim. A sibling server
+   If you can't tick one of these, don't write the claim. A claim about an upstream's
+   behaviour (a default order, a rejected combination, what a filter drops) that you
+   verified live also gets a `claim(...)` in `scripts/check-api.ts`, named after the tool
+   whose text it guards: a live check is a snapshot, and Tenrai changes often (1.0.44 and
+   1.0.46 shipped within one release of this server). `npm run check:api` gates every
+   release, so a description that stops being true fails the release instead of waiting for
+   the next manual sweep. A sibling server
    (anilist-mcp-server) shipped tool descriptions from exactly this kind of
    unverified analogy — a field claimed "computed and accurate" when it was
    never computed at all, and a cross-reference claiming a field said
