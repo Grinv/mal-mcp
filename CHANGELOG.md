@@ -40,6 +40,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Use a login another server process saved from the next call on, and don't let a token refresh save over it: every server process now reads the shared token file before each call.
 - Leave a token file this build can't read as it is on a refresh or a rejected refresh token; only `login_mal` replaces it.
 - Treat a MyAnimeList token response without a refresh token or an expiry as unreadable, rather than saving a login that can't be renewed.
+- Keep a newer `login_mal` when an older attempt's code exchange finishes after it, instead of replacing it with the older login.
+- Mask an authorization code pasted bare into `submit_mal_redirect` in logs, as one in a redirect URL already was.
 - Tell the agent to fix `MAL_CLIENT_ID` when MyAnimeList rejects it: at login or refresh instead of to log in again, and when it is why the official-API fallback couldn't cover a Tenrai outage.
 - Don't send a personal-list update whose call was cancelled before it (or its retry) went out.
 - Explain a bad `submit_mal_redirect` paste (access denied, no `code`, blank) or a redirect from an earlier `login_mal` attempt, instead of reporting an internal error or a bare "rejected as invalid".

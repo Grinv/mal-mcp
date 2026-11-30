@@ -100,7 +100,11 @@ export class MalAuthManager {
   #refreshing: Promise<string> | undefined;
   // In-progress interactive login (login_mal): the PKCE verifier + redirect URI
   // awaiting a code, and the localhost listener (if one could be bound).
-  #pendingLogin: { verifier: string; redirectUri: string; state: string } | undefined;
+  #pendingLogin: { verifier: string; redirectUri: string; state: string; seq: number } | undefined;
+  // Logins are numbered as they start: a slow exchange of an older one must not replace a newer
+  // login that already finished.
+  #loginsStarted = 0;
+  #loginFinished = 0;
   #loginServer: { close: () => void } | undefined;
   #loginExpiry: ReturnType<typeof setTimeout> | undefined;
   // The code exchange in flight or done for the current login. The same redirect can arrive twice
@@ -361,11 +365,19 @@ export class MalAuthManager {
     // of replaying this exchange against MAL every time (nothing re-supplies it, not even a
     // restart: the emptied store owns the tokens, see the constructor; #refreshToken reads only
     // the state). Logged: it ends the login, and where the refused login may still be found.
+    // The file may hold another pair than the refused one (our save of a newer pair failed
+    // earlier): not this verdict's to end — carry on with it, as a restart would (bounded: its
+    // own refusal finds it in the file and ends there).
+    if (typeof stored === "object" && stored.refreshToken && stored.refreshToken !== sent) {
+      this.#state = stored;
+      this.#logger.warn(
+        `MyAnimeList rejected the refresh token (${err.message}); using the other pair in ` +
+          `${this.#store?.path}`,
+      );
+      return this.#hasFreshAccessToken() ? this.#state.accessToken : this.#doRefresh();
+    }
     this.#state = NO_TOKENS;
-    // Only a file that holds the refused pair is emptied: one whose save failed earlier may still
-    // hold a different, older login, which isn't this verdict's to end.
-    const other = typeof stored === "object" && stored.refreshToken !== sent;
-    const failure = other ? undefined : this.#persist({ stored });
+    const failure = this.#persist({ stored });
     // The env tokens are named only when they are the refused login: a restart with no token file
     // seeds from them again. (An env access token goes with it: same login, and it would read as
     // ready.)
@@ -379,13 +391,11 @@ export class MalAuthManager {
       ? `nothing is stored${env ? `, so a restart seeds from ${env} again: remove it` : ""}`
       : stored === "unusable"
         ? `left ${this.#store.path} as it is (${UNUSABLE_STORE})`
-        : other
-          ? `left ${this.#store.path} as it is (it holds another pair, not the refused one)`
-          : failure
-            ? `could not save that to ${this.#store.path} (${failure}), so a restart may send the ` +
-              `refused token again: remove it from that file (if it still holds it)` +
-              (env ? ` and from ${env}` : "")
-            : `cleared ${this.#store.path}`;
+        : failure
+          ? `could not save that to ${this.#store.path} (${failure}), so a restart may send the ` +
+            `refused token again: remove it from that file (if it still holds it)` +
+            (env ? ` and from ${env}` : "")
+          : `cleared ${this.#store.path}`;
     this.#logger.warn(
       `MyAnimeList rejected the refresh token (${err.message}); ${where}. Run login_mal.`,
     );
@@ -435,7 +445,7 @@ export class MalAuthManager {
     secret(verifier);
     const state = generateState();
     const redirectUri = this.redirectUri;
-    const pending = { verifier, redirectUri, state };
+    const pending = { verifier, redirectUri, state, seq: ++this.#loginsStarted };
     this.#pendingLogin = pending;
     const authorizeUrl = buildAuthorizeUrl({
       oauthBaseUrl: this.#oauthBaseUrl,
@@ -538,7 +548,7 @@ export class MalAuthManager {
 
   async #exchangeCode(
     code: string,
-    pending: { verifier: string; redirectUri: string },
+    pending: { verifier: string; redirectUri: string; seq: number },
   ): Promise<string | undefined> {
     const body = formBody({
       grant_type: "authorization_code",
@@ -549,6 +559,13 @@ export class MalAuthManager {
     });
     const res = await this.#tokenRequest(body);
     secret(res.access_token, res.refresh_token);
+    if (this.#loginFinished > pending.seq) {
+      const notice =
+        "A newer login_mal finished first and is the one in use; this one was not saved.";
+      this.#logger.info(`login_mal: ${notice}`);
+      return notice;
+    }
+    this.#loginFinished = pending.seq;
     this.#state = {
       accessToken: res.access_token,
       refreshToken: res.refresh_token,

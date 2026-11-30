@@ -83,6 +83,7 @@ export function extractCode(redirect: string): string {
   if (!text) {
     throw new ToolError("invalid_arguments", "Paste the redirected URL, or just its code value.");
   }
+  secret(text); // masked in logs like a code from a URL
   return text; // treat the whole string as the bare code
 }
 

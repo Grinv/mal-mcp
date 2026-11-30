@@ -8,6 +8,7 @@ import {
   extractState,
   escapeForCmd,
 } from "../lib/oauthLogin.ts";
+import { redact } from "../lib/errors.ts";
 
 test("generateVerifier returns a 43-128 char unreserved string (PKCE)", () => {
   const v = generateVerifier();
@@ -33,6 +34,13 @@ test("buildAuthorizeUrl uses PKCE plain with challenge == verifier", () => {
   assert.equal(url.searchParams.get("code_challenge"), "VER123"); // plain → equals verifier
   assert.equal(url.searchParams.get("redirect_uri"), "http://localhost:8080/callback");
   assert.equal(url.searchParams.get("state"), "s");
+});
+
+// Every way a code comes in is masked in logs, a bare-code paste too (docs/policies.md "Logs").
+test("extractCode registers a bare code for masking", () => {
+  const code = "bare-code-0123456789";
+  extractCode(code);
+  assert.ok(!redact(`exchange failed for ${code}`).includes(code));
 });
 
 test("extractCode handles a full redirect URL, a bare query, and a bare code", () => {

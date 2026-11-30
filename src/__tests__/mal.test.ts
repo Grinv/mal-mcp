@@ -1125,21 +1125,26 @@ describe("token store shared by several server processes", () => {
     assert.deepEqual(posted, ["R-login"]);
   });
 
-  // A dead verdict empties the file only when it holds the refused pair: after a failed save it
-  // may still hold an older one, which isn't this verdict's to end.
-  test("a dead verdict leaves a file that holds another pair than the refused one", async (t) => {
+  // The file may hold another pair than the refused one (our save of a newer one failed): not
+  // the verdict's to end — the call carries on with it, as a restart would.
+  test("a dead verdict carries on with another pair the file holds", async (t) => {
     const storePath = tempStorePath("dead-other-pair");
     rmSync(storePath, { force: true });
     t.after(() => rmSync(storePath, { force: true }));
-    const older = { accessToken: "aP", refreshToken: "rP", expiresAt: 0 };
-    new TokenStore(storePath, silentLogger()).save(older);
+    new TokenStore(storePath, silentLogger()).save({
+      accessToken: "aP",
+      refreshToken: "rP",
+      expiresAt: 0,
+    });
+    const posted: string[] = [];
     installFetch(
       t,
       mockFetch((url, init) => {
         if (!url.includes("/oauth2/token")) return jsonResponse({ id: 1, name: "tester" });
-        const sent = new URLSearchParams(String(init?.body ?? "")).get("refresh_token");
+        const sent = new URLSearchParams(String(init?.body ?? "")).get("refresh_token")!;
+        posted.push(sent);
         return sent === "rP" // expires_in 1: past the refresh skew, so the next call refreshes
-          ? jsonResponse({ access_token: "a1", refresh_token: "r1", expires_in: 1 })
+          ? jsonResponse({ access_token: `a${posted.length}`, refresh_token: "r1", expires_in: 1 })
           : jsonResponse({ error: "invalid_grant" }, { status: 400 });
       }),
     );
@@ -1154,11 +1159,45 @@ describe("token store shared by several server processes", () => {
     });
     await client.getMyUserInfo(); // refreshed rP → r1, but the save failed: the file holds rP
     save.mock.restore();
+    assert.equal((await client.getMyUserInfo()).name, "tester", "r1 refused: carried on with rP");
+    assert.deepEqual(posted, ["rP", "r1", "rP"]);
+    assert.equal(client.loginState(), "ready");
+  });
+
+  // Every process sharing a file another process emptied (its dead verdict) reaches its own
+  // verdict too: the log says the file was cleared, not that it holds another pair.
+  test("a dead verdict over a file another process emptied logs it as cleared", async (t) => {
+    const storePath = tempStorePath("dead-emptied");
+    rmSync(storePath, { force: true });
+    t.after(() => rmSync(storePath, { force: true }));
+    new TokenStore(storePath, silentLogger()).save({
+      accessToken: "a0",
+      refreshToken: "r0",
+      expiresAt: 0,
+    });
+    const logger = recordingLogger();
+    const client = new MalClient(
+      loadConfig({ MAL_CLIENT_ID: "id", HTTP_RETRIES: "0" }),
+      logger,
+      new TokenStore(storePath, silentLogger()),
+    );
+    new TokenStore(storePath, silentLogger()).save({
+      accessToken: "",
+      refreshToken: "",
+      expiresAt: 0,
+    });
+    installFetch(
+      t,
+      mockFetch(() => jsonResponse({ error: "invalid_grant" }, { status: 400 })),
+    );
     await assert.rejects(
       client.getMyUserInfo(),
       (e: ApiError) => e.hint === "refresh_token_rejected",
     );
-    assert.deepEqual(JSON.parse(readFileSync(storePath, "utf8")), older);
+    assert.ok(
+      logger.lines.some((l) => l.includes(`cleared ${storePath}`)),
+      logger.lines.join("\n"),
+    );
   });
 
   // Not a logout: a running server keeps its cached pair and writes it back on its next refresh.
@@ -1489,6 +1528,47 @@ test("a process locked out by a lost refresh race recovers once the winner saves
   });
   const res = (await b.getMyUserInfo()) as Record<string, unknown>;
   assert.equal(res["used"], "Bearer a1");
+});
+
+// A slow exchange of an older login_mal must not replace a newer login that already finished
+// (maybe another account), nor save over it.
+test("an older login's slow exchange doesn't replace a newer finished login", async (t) => {
+  const port = await occupyPort(t);
+  const storePath = tempStorePath("two-logins");
+  rmSync(storePath, { force: true });
+  t.after(() => rmSync(storePath, { force: true }));
+  const { promise: slow, resolve: releaseFirst } = Promise.withResolvers<void>();
+  installFetch(
+    t,
+    mockFetch(async (url, init) => {
+      if (url.includes("/oauth2/token")) {
+        const code = new URLSearchParams(String(init?.body ?? "")).get("code");
+        if (code === "C1") await slow;
+        return jsonResponse({
+          access_token: `A-${code}`,
+          refresh_token: `R-${code}`,
+          expires_in: 3600,
+        });
+      }
+      const auth = new Headers(init?.headers).get("authorization") ?? "";
+      return jsonResponse({ id: 1, name: auth.replace("Bearer ", "") });
+    }),
+  );
+  const client = new MalClient(
+    loadConfig({ MAL_CLIENT_ID: "cid", MAL_OAUTH_PORT: String(port) }),
+    silentLogger(),
+    new TokenStore(storePath, silentLogger()),
+  );
+  const stateOf = async () =>
+    new URL((await client.startLogin({ open: () => {} })).authorizeUrl).searchParams.get("state")!;
+  const s1 = await stateOf();
+  const first = client.submitRedirect(`http://localhost:${port}/callback?code=C1&state=${s1}`);
+  const s2 = await stateOf();
+  await client.submitRedirect(`http://localhost:${port}/callback?code=C2&state=${s2}`);
+  releaseFirst();
+  assert.match((await first) ?? "", /newer login_mal finished first/);
+  assert.equal((await client.getMyUserInfo()).name, "A-C2");
+  assert.equal((JSON.parse(readFileSync(storePath, "utf8")) as TokenState).refreshToken, "R-C2");
 });
 
 test("a code exchange that failed on a blip can be retried with the same paste", async (t) => {
