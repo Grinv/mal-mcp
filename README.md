@@ -93,7 +93,8 @@ Once it's connected, just ask your agent in natural language.
 | `delete_my_anime_list_item`, `delete_my_manga_list_item`                                              | MAL     | token |
 | `login_mal`, `submit_mal_redirect`                                                                    | MAL     | login |
 
-`token` = needs a MyAnimeList login (run `login_mal` once). Prompts:
+`token` = needs a MyAnimeList login (run `login_mal` once); `login` = needs only
+`MAL_CLIENT_ID` (these obtain the token). Prompts:
 `recommend_similar`, `seasonal_overview`, `hidden_gems`. `recommend_similar`'s
 title is optional: omit it and it'll ask which anime you mean. Clients that
 support prompt-argument completion get live title suggestions as you type
@@ -288,7 +289,7 @@ npm run inspector    # run under the MCP Inspector
 ```
 
 Runtime requires Node ≥ 22.18. See
-[AGENTS.md](AGENTS.md) for contributor/agent guidance.
+[AGENTS.md](https://github.com/Grinv/mal-mcp/blob/main/AGENTS.md) for contributor/agent guidance.
 
 ## Updating
 

@@ -71,9 +71,9 @@ with `0600` permissions, and refreshed automatically from then on. MAL rotates t
 refresh token on each refresh; the rotated one is written back.
 
 Every MCP client starts its own server process, and they all share this one
-file: log in once and a process without a working token of its own picks it up
-(a process re-reads the file before refreshing, after MAL rejects a refresh, and
-whenever it has no usable token). If the file can't be written, the login or refresh still works for the
+file: each process reads it before every call and uses a pair another process
+saved since its own last read or write (the newer save wins), so a login in one
+client applies to all of them from their next call. If the file can't be written, the login or refresh still works for the
 running process, but the token won't survive a restart — `submit_mal_redirect`
 and the callback page say so.
 

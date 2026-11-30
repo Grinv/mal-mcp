@@ -75,9 +75,7 @@ only `login_mal` helps then. When MyAnimeList doesn't recognize
 logging in again would fail the same way, and a stored login is kept.
 When the stored refresh token was issued under a different `MAL_CLIENT_ID`,
 `detail` says that: set the Client ID it was issued for (the login is kept),
-or run `login_mal` with this one. When other mal-mcp processes kept renewing
-the shared login during the call, it is `retryable`: their newest login was
-kept. Otherwise run `login_mal`, or (only before any token file exists) set
+or run `login_mal` with this one. Otherwise run `login_mal`, or (only before any token file exists) set
 `MAL_CLIENT_ID` + `MAL_REFRESH_TOKEN`. See [auth.md](auth.md).
 
 ## forbidden

@@ -30,7 +30,7 @@ src/
                   # result, format(+formatOfficial for the fallback's response shaping):
                   # each holds the raw*/official* INPUT schemas its client reads responses
                   # through (HttpClient.getJson's `schema`) and the typed shapers built
-                  # on their z.output; upstream.ts (opt/lenientArray/responseList/lenientDate: every
+                  # on their z.output; upstream.ts (opt/text/count/year/lenientArray/responseList/lenientDate: every
                   # leniency toward upstream data, stated once);
                   # format.schemas.ts: the OUTPUT schemas — each tool's outputSchema, and
                   # (as z.input) the type its shaper builds, PLUS clients/mal.ts's

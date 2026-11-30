@@ -8,56 +8,63 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Install with no runtime dependencies: `@modelcontextprotocol/server` and `zod` are bundled into `dist/index.js`, so `npx` fetches only the package itself.
-- Build with tsdown instead of tsup.
-- Bump `@modelcontextprotocol/server` to 2.4.0.
-- List the three prompts in the `.mcpb` manifest, generated from the server's own text, so a host shows them before the server starts.
-- Accept `score` up to 10 in `search_anime`/`search_manga` (was 9.99), matching Tenrai's current limit.
-- `hidden_gems` asks Tenrai for highly-rated, little-known titles directly instead of sifting the all-time top 25.
-- `recommend_similar` fetches the picks' scores and genres in one `search_anime` call instead of one `get_anime` per pick.
-- Error texts no longer quote a raw upstream response body, only the upstream's own stated reason.
-- An internal error is logged with its stack and reported as a stable "internal error" instead of its raw message.
-- `login_mal` without `MAL_CLIENT_ID` says to set it, instead of telling the user to run `login_mal`.
-- A malformed entry inside a result's own lists (a genre, credit, relation, streaming link, score bucket) is left out and counted in `notice`, like a malformed top-level entry, instead of failing the whole lookup.
+- Install with no runtime dependencies: the server and `zod` are bundled into `dist/index.js`, so `npx` fetches only the package itself ([dd81f5c](https://github.com/Grinv/mal-mcp/commit/dd81f5c)).
+- Bump `@modelcontextprotocol/server` to 2.4.0 ([dd81f5c](https://github.com/Grinv/mal-mcp/commit/dd81f5c)).
+- List the three prompts in the `.mcpb` manifest, so a host shows them before the server starts ([ed0602f](https://github.com/Grinv/mal-mcp/commit/ed0602f)).
+- Accept `score` up to 10 in `search_anime`/`search_manga` (was 9.99), matching Tenrai ([7c12f50](https://github.com/Grinv/mal-mcp/commit/7c12f50)).
+- `hidden_gems` asks Tenrai for highly-rated, little-known titles directly instead of sifting the all-time top 25 ([bfff271](https://github.com/Grinv/mal-mcp/commit/bfff271)).
+- `recommend_similar` fetches the picks' scores and genres in one `search_anime` call instead of one `get_anime` per pick ([bfff271](https://github.com/Grinv/mal-mcp/commit/bfff271)).
+- Quote only an upstream's own stated reason in error texts, never a raw response body ([68df052](https://github.com/Grinv/mal-mcp/commit/68df052)).
+- Report an internal error as a stable "internal error", with its stack in the log ([68df052](https://github.com/Grinv/mal-mcp/commit/68df052)).
+- Leave a malformed entry inside a result's own lists (a genre, credit, relation) out and count it in `notice`, instead of failing the lookup ([2108111](https://github.com/Grinv/mal-mcp/commit/2108111)).
+- Mark `update_my_anime_status`/`update_my_manga_status` as destructive (a sent field overwrites the stored one), and `login_mal` as not ([a7d0d4e](https://github.com/Grinv/mal-mcp/commit/a7d0d4e)).
+- Read a token file that can't be read or parsed as no login: the env tokens start the state, and the next save replaces the file ([e2bf972](https://github.com/Grinv/mal-mcp/commit/e2bf972)).
 
 ### Added
 
-- Add start-year filters (`year`, `min_year`/`max_year`) to `search_anime`/`search_manga` and `get_top_anime`/`get_top_manga`, and `min_scored_by`/`max_scored_by` to `search_anime`/`search_manga`.
-- Add trend orderings to anime/manga search and seasonal lists: `score_change_30d` (score movement over 30 days), `score_spread` (how divisive), `members_gained_7d` (what's catching on), plus `added`, `title_english` and `title_japanese`; and new count/date orderings for characters, people, producers and interest stacks.
-- Add `today`/`tomorrow` to `get_anime_schedule`'s `day`.
-- Add `filler`/`recap` filters to `get_anime_episodes`, and `limit` to `get_anime_news`/`get_manga_news`.
-- Say when a result is degraded — served from the official-API fallback, a cached copy while Tenrai is down, or with malformed upstream entries left out — in a `notice` field the model reads, with typed `_meta` keys for client applications. See [docs/errors.md](docs/errors.md#degraded-results).
-- Attach every tool error as an RFC 9457 problem in `_meta["io.github.Grinv.mal-mcp/problem"]` (type, title, detail, retryable, upstream status) for client applications; the error text the model reads is its `detail`. See [docs/errors.md](docs/errors.md).
-- Add `min_score`/`max_score` and `min_members`/`max_members` to `get_top_anime`/`get_top_manga`.
-- Add `ids` to `search_anime`/`search_manga`, to fetch several known titles in one call.
+- Add start-year filters (`year`, `min_year`/`max_year`) to the anime/manga search and top tools, and `min_scored_by`/`max_scored_by` to search ([60bce71](https://github.com/Grinv/mal-mcp/commit/60bce71)).
+- Add trend orderings to anime/manga search and seasonal lists (`score_change_30d`, `score_spread`, `members_gained_7d`) and more sort fields elsewhere ([60bce71](https://github.com/Grinv/mal-mcp/commit/60bce71)).
+- Add `min_score`/`max_score` and `min_members`/`max_members` to `get_top_anime`/`get_top_manga` ([bfff271](https://github.com/Grinv/mal-mcp/commit/bfff271)).
+- Add `ids` to `search_anime`/`search_manga`, to fetch several known titles in one call ([bfff271](https://github.com/Grinv/mal-mcp/commit/bfff271)).
+- Add `today`/`tomorrow` to `get_anime_schedule`'s `day` ([60bce71](https://github.com/Grinv/mal-mcp/commit/60bce71)).
+- Add `filler`/`recap` filters to `get_anime_episodes`, and `limit` to `get_anime_news`/`get_manga_news` ([60bce71](https://github.com/Grinv/mal-mcp/commit/60bce71)).
+- Say when a result is degraded (fallback, cached copy, dropped entries) in a `notice` field. See [docs/errors.md](docs/errors.md#degraded-results) ([2810491](https://github.com/Grinv/mal-mcp/commit/2810491)).
+- Attach every tool error as an RFC 9457 problem in `_meta["io.github.Grinv.mal-mcp/problem"]`. See [docs/errors.md](docs/errors.md) ([68df052](https://github.com/Grinv/mal-mcp/commit/68df052)).
+
+### Security
+
+- Mask every credential the server holds (Client ID, tokens, PKCE verifier and code) by its value in logs and error texts, in any encoding ([ff82402](https://github.com/Grinv/mal-mcp/commit/ff82402), [c8f951d](https://github.com/Grinv/mal-mcp/commit/c8f951d), [baebef5](https://github.com/Grinv/mal-mcp/commit/baebef5)).
 
 ### Fixed
 
-- Recognize MyAnimeList's own answer for a spent or revoked refresh token, so the personal-list tools stop re-sending it (after a restart too: env tokens now only start a token file that doesn't exist yet) and say to run `login_mal`; a wrong `MAL_CLIENT_ID` or a garbled token response no longer discards a valid login, and a login that finishes while a refresh is in flight is kept.
-- Keep a refresh token MyAnimeList refuses because it was issued under a different `MAL_CLIENT_ID`, and say so, instead of discarding it as expired; log when a refused refresh token ends the login.
-- Exclude R+ and Rx anime from `sfw: true` results served by the official-API fallback, as Tenrai does: MyAnimeList marks some of them safe.
-- Say why the personal-list tools can't run — no `MAL_CLIENT_ID`, no login yet, a saved login MyAnimeList refused to renew, or an unreadable token file — instead of one text telling the user to register an app and set `MAL_CLIENT_ID` even when both were done.
-- Use a login another server process saved from the next call on, and don't let a token refresh save over it: every server process now reads the shared token file before each call.
-- Treat a MyAnimeList token response without a refresh token or an expiry as unreadable, rather than saving a login that can't be renewed.
-- Keep a newer `login_mal` when an older attempt's code exchange finishes after it, instead of replacing it with the older login.
-- Mask an authorization code pasted bare into `submit_mal_redirect` in logs, as one in a redirect URL already was.
-- Leave out a field an upstream sends as an empty string (the official-API fallback's missing English or Japanese title and background, and any Tenrai text) instead of showing `""`, and say "Not scheduled once per week" for an irregular broadcast on the fallback, as Tenrai does, instead of "Others at …".
-- Reject `score` together with `min_score`/`max_score` in `search_anime`/`search_manga` with a clear message instead of Tenrai's 400, and correct the seasonal tools' `sort` default (A-Z for a title order) and `order_by=added` (approved entries only) in their descriptions.
-- Correct tool descriptions found wrong in a full check against live Tenrai: `sort`'s default and whether it applies without `order_by` (search lists lowest first by default; producers, magazines and interest stacks sort on their own), `get_upcoming_season` (every not-yet-aired anime, not just next season), the search fallback's `sfw_strict`, and an unknown news `tag` returning an empty list.
-- Mark `update_my_anime_status`/`update_my_manga_status` as destructive (a sent field overwrites the stored one) and `login_mal` as not destructive; `login_mal` names the Redirect URI to register.
-- Require `stack_type` on interest stacks, which tells which tool each entry chains into.
-- Tell the agent to fix `MAL_CLIENT_ID` when MyAnimeList rejects it: at login or refresh instead of to log in again, and when it is why the official-API fallback couldn't cover a Tenrai outage.
-- Don't send a personal-list update whose call was cancelled before it (or its retry) went out.
-- Explain a bad `submit_mal_redirect` paste (access denied, no `code`, blank) or a redirect from an earlier `login_mal` attempt, instead of reporting an internal error or a bare "rejected as invalid".
-- Report a personal-list page with no data as an upstream error instead of an empty list.
-- Fall back to the official MAL API (or a recent cached copy) when every entry of a Tenrai list is malformed, instead of answering an empty list.
-- Show sub-minute episode durations from the official MAL API as seconds instead of "0 min per ep".
-- Say in `update_my_anime_status`/`update_my_manga_status` that marking an entry `completed` makes MyAnimeList fill in the full episode, chapter and volume counts, overriding any sent with it.
-- Describe `get_seasonal_anime`/`get_upcoming_season`'s `sort`: it defaults to descending, so pass `asc` to get the best `rank`/`popularity` first.
-- Return `get_anime_episodes`' episodes again: Tenrai now sends a null episode image, which made every episode fail its schema and the list come back empty.
-- Stop a cancelled tool call's Tenrai requests, retries and rate-limit queue wait, so it no longer delays the calls after it; a cancelled personal-list call also stops waiting for a token refresh, which still completes.
-- Fall back to the official MAL API (or a recent cached copy) when Tenrai's data no longer matches its expected shape, instead of reporting an internal error.
-- Stop serving a cached anime, manga, character, person or other entry after Tenrai answered that it no longer exists (or that the request was invalid): an old copy now stands in only while Tenrai can't answer, and for at most a day past its expiry.
+- Use a login another server process (another MCP client) saved from the next call on, and never save a token refresh over it ([b31335d](https://github.com/Grinv/mal-mcp/commit/b31335d), [06dc709](https://github.com/Grinv/mal-mcp/commit/06dc709), [848fc58](https://github.com/Grinv/mal-mcp/commit/848fc58)).
+- Recognize MyAnimeList's answer for a dead refresh token: stop re-sending it, also after a restart, and say to run `login_mal` ([281d593](https://github.com/Grinv/mal-mcp/commit/281d593), [7c6df3a](https://github.com/Grinv/mal-mcp/commit/7c6df3a), [ff82402](https://github.com/Grinv/mal-mcp/commit/ff82402)).
+- Keep a valid login when MyAnimeList rejects `MAL_CLIENT_ID` or garbles a token reply; say to fix `MAL_CLIENT_ID`, not to log in again ([7c6df3a](https://github.com/Grinv/mal-mcp/commit/7c6df3a), [70fd433](https://github.com/Grinv/mal-mcp/commit/70fd433)).
+- Log when a refused refresh token ends the login, and whether the token file was cleared ([e5f2c8d](https://github.com/Grinv/mal-mcp/commit/e5f2c8d), [a594166](https://github.com/Grinv/mal-mcp/commit/a594166)).
+- Keep a refresh token issued under a different `MAL_CLIENT_ID`, and say so, instead of discarding it as expired ([e5f2c8d](https://github.com/Grinv/mal-mcp/commit/e5f2c8d)).
+- Keep a newer `login_mal` when an older attempt finishes after it; the older one reports that it wasn't used ([93e3c78](https://github.com/Grinv/mal-mcp/commit/93e3c78), [c628402](https://github.com/Grinv/mal-mcp/commit/c628402)).
+- Make a personal-list call that starts during a token refresh wait for the new token instead of resending the rejected one ([f49a33d](https://github.com/Grinv/mal-mcp/commit/f49a33d)).
+- Treat a token response without a refresh token or an expiry as unreadable, rather than saving a login that can't be renewed ([d46d91f](https://github.com/Grinv/mal-mcp/commit/d46d91f)).
+- Say why the personal-list tools can't run (no `MAL_CLIENT_ID`, no login, a refused saved login, an unreadable token file) ([7d2d1a6](https://github.com/Grinv/mal-mcp/commit/7d2d1a6)).
+- Say to set `MAL_CLIENT_ID` when `login_mal` runs without it, instead of to run `login_mal` ([68df052](https://github.com/Grinv/mal-mcp/commit/68df052)).
+- Explain a bad `submit_mal_redirect` paste (access denied, no `code`, blank, an earlier attempt's redirect) instead of an internal error ([6bb4d36](https://github.com/Grinv/mal-mcp/commit/6bb4d36)).
+- Mask an authorization code pasted bare into `submit_mal_redirect` in logs, as one in a redirect URL already was ([93e3c78](https://github.com/Grinv/mal-mcp/commit/93e3c78)).
+- Don't send a personal-list update whose call was cancelled before it (or its retry) went out ([70fd433](https://github.com/Grinv/mal-mcp/commit/70fd433)).
+- Stop a cancelled call's Tenrai requests, retries and rate-limit wait; a cancelled personal-list call stops waiting for a token refresh ([e3c478e](https://github.com/Grinv/mal-mcp/commit/e3c478e), [0570700](https://github.com/Grinv/mal-mcp/commit/0570700)).
+- Exclude R+ and Rx anime from `sfw: true` results on the official-API fallback, as Tenrai does ([fe89c11](https://github.com/Grinv/mal-mcp/commit/fe89c11)).
+- Leave out a field an upstream sends as an empty string (the fallback's missing English title or background) instead of showing `""` ([1c3cd66](https://github.com/Grinv/mal-mcp/commit/1c3cd66)).
+- Say "Not scheduled once per week" for an irregular broadcast on the official-API fallback, as Tenrai does, instead of "Others at …" ([1c3cd66](https://github.com/Grinv/mal-mcp/commit/1c3cd66)).
+- Reject `score` together with `min_score`/`max_score` in `search_anime`/`search_manga` with a clear message instead of Tenrai's 400 ([577e8db](https://github.com/Grinv/mal-mcp/commit/577e8db)).
+- Correct tool descriptions that no longer matched Tenrai: `sort`'s default and scope per tool, `get_upcoming_season`'s range, unknown news tags ([577e8db](https://github.com/Grinv/mal-mcp/commit/577e8db), [a7d0d4e](https://github.com/Grinv/mal-mcp/commit/a7d0d4e)).
+- Say in `update_my_anime_status`/`update_my_manga_status` that `completed` makes MyAnimeList fill in the full progress counts ([e8cec69](https://github.com/Grinv/mal-mcp/commit/e8cec69)).
+- Name the Redirect URI to register in `login_mal`'s description ([a7d0d4e](https://github.com/Grinv/mal-mcp/commit/a7d0d4e)).
+- Require `stack_type` on interest stacks, which says whether each entry chains into `get_anime` or `get_manga` ([a7d0d4e](https://github.com/Grinv/mal-mcp/commit/a7d0d4e)).
+- Return `get_anime_episodes`' episodes again: Tenrai's null episode image made every episode fail and the list come back empty ([d92d8db](https://github.com/Grinv/mal-mcp/commit/d92d8db)).
+- Fall back to the official MAL API (or a recent cached copy) when Tenrai's data no longer matches its expected shape, instead of an internal error ([520a20d](https://github.com/Grinv/mal-mcp/commit/520a20d), [2108111](https://github.com/Grinv/mal-mcp/commit/2108111)).
+- Fall back the same way when every entry of a Tenrai list is malformed, instead of answering an empty list ([eabaa22](https://github.com/Grinv/mal-mcp/commit/eabaa22)).
+- Report a personal-list page with no data as an upstream error instead of an empty list ([6bb4d36](https://github.com/Grinv/mal-mcp/commit/6bb4d36)).
+- Show sub-minute episode durations from the official MAL API as seconds instead of "0 min per ep" ([6bb4d36](https://github.com/Grinv/mal-mcp/commit/6bb4d36)).
+- Stop serving a cached entry after Tenrai said it no longer exists; an old copy stands in only while Tenrai can't answer, for at most a day ([68df052](https://github.com/Grinv/mal-mcp/commit/68df052)).
 
 ## [0.11.0] - 2026-10-22
 

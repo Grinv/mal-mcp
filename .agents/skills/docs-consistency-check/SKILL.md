@@ -51,8 +51,8 @@ Check every one of these, not just a sample:
 - `PRIVACY.md` and `SECURITY.md`: re-verify every specific claim against the
   actual current code, don't just skim for plausibility — which credentials
   exist and how each is transmitted/redacted (e.g. `src/lib/errors.ts`'s
-  `redact()` actually covering both `key=value` and JSON `"key":"value"`
-  shapes, and the `tokens.json` store's `0600`/`0700` permissions), what is
+  `redact()` masking every credential registered through `secret()` by value,
+  and the `tokens.json` store's `0600`/`0700` permissions), what is
   and isn't cached (incl. cache key/TTL — cross-check the "deliberately not
   cached" list against `src/lib/cache.ts` call sites), the current list of
   read-only vs. OAuth/write tools, and the host-allowlist statement (`config.ts`'s

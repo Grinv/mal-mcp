@@ -45,11 +45,11 @@ connected user's real MyAnimeList list.
   `0600` (`src/lib/tokenStore.ts`). Windows ignores POSIX file modes; there,
   the file is protected by the user's own account ACLs on the directory
   instead of by the `0600` call.
-- Credential redaction: `src/lib/errors.ts`'s `redact()` strips
-  `Bearer <token>` headers, the `X-MAL-CLIENT-ID` header, and
-  `access_token`/`refresh_token`/`client_secret`/`client_id`/`code_verifier`
-  values in both `key=value` and JSON (`"key":"value"`) shapes
-  before a line is logged. Logging goes to stderr only, never to stdout
+- Credential redaction: `src/lib/errors.ts`'s `redact()` masks `Bearer <token>`
+  values and every credential the process holds — the Client ID, env and issued
+  tokens, the PKCE verifier and code, each registered by value where it comes in
+  (`secret()`) — wherever it appears in a line, in any encoding, before the line
+  is logged or quoted in an error. It never guesses from key names. Logging goes to stderr only, never to stdout
   (which is reserved for the MCP protocol channel), and never to a file or
   remote endpoint. `mal-mcp` is a public (secret-less) PKCE OAuth client, so
   no `client_secret` is ever sent in the first place.
