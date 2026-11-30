@@ -142,6 +142,16 @@ json.load(open('notes/tenrai-openapi-spec.json'))..."`) instead of re-fetching
     - `letter` **cannot be combined with `q`** on `/anime`/`/manga` (400 "The letter query
       parameter cannot be combined with q"); on `/characters`/`/people` the two combine fine.
       `search_anime`/`search_manga` therefore make `q` optional and reject `q`+`letter`.
+    - Checked live 2026-11-30 (the 1.0.44+ params): `score` **cannot be combined with
+      `min_score`/`max_score`** on `/anime`/`/manga` (400 "The score query parameter cannot be
+      combined with min_score or max_score"), so the search tools reject it locally;
+      `order_by=added` drops unapproved entries even with `unapproved=only` (271 → 0 results);
+      on `/seasons/*` `sort` defaults to `desc` except for a title order, which defaults to
+      `asc` (`order_by=title` came back A-Z); `min_members`/`max_members` on `/top/*`, `year`
+      and `min_year`/`max_year` (by start date), `ids`, `filler` and the news `limit` behave as
+      the tool descriptions say; `/schedules` `today`/`tomorrow` follow the date in Japan
+      (`today` at 10:13 UTC Monday returned only Monday shows; the 15:00 UTC rollover itself is
+      from Tenrai's spec, not observed).
     - `q` is capped at 300 characters on every route (301 → 400); every `q`
       field in `read.ts` carries `.max(300)`.
     - `sort` only applies together with `order_by` — on its own it's ignored (identical order

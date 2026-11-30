@@ -202,6 +202,13 @@ const notYearAndRangeError = {
   message: "`year` cannot be combined with `min_year`/`max_year` — pass one or the other.",
   path: ["year"],
 };
+/** search_*: Tenrai rejects `score` together with `min_score`/`max_score` (400, verified live). */
+const notScoreAndRange = (a: { score?: number; min_score?: number; max_score?: number }) =>
+  !(a.score !== undefined && (a.min_score !== undefined || a.max_score !== undefined));
+const notScoreAndRangeError = {
+  message: "`score` cannot be combined with `min_score`/`max_score` — pass one or the other.",
+  path: ["score"],
+};
 const searchIds = (kind: string) =>
   commaIds.describe(
     `Comma-separated MAL ${kind} IDs to restrict to (max 25), e.g. '1,5114' — fetches the ` +
@@ -291,19 +298,21 @@ const seasonListParams = {
     .enum(SEASON_ORDER_BY)
     .describe(
       "Field to order by. Defaults to members. Beyond the plain fields: `added` = date MAL added " +
-        "the entry, " +
+        "the entry (approved entries only, even with `unapproved`), " +
         "`score_change_30d` = change in MAL score over the last 30 days (risers with sort=desc, " +
         "fallers with asc), `score_spread` = standard deviation of user scores (higher = more " +
         "divisive), `members_gained_7d` = net new members over 7 days (what is catching on now).",
     )
     .optional(),
   // Unlike search's, this sort applies on its own too (to the default members order), and it
-  // defaults to desc (verified live: order_by=popularity alone puts the least popular first).
+  // defaults to desc (verified live: order_by=popularity alone puts the least popular first) —
+  // except for a title order, which defaults to asc (verified live: order_by=title is A-Z).
   sort: z
     .enum(SORT_DIRS)
     .describe(
-      "Sort direction; defaults to desc (largest value first), with or without `order_by`. For " +
-        "`rank` and `popularity`, where 1 is the best, pass asc to get the best first.",
+      "Sort direction; defaults to desc (largest value first), with or without `order_by`, or to " +
+        "asc (A-Z) when ordering by a title. For `rank` and `popularity`, where 1 is the best, " +
+        "pass asc to get the best first.",
     )
     .optional(),
   ...sfwParams,
@@ -372,7 +381,8 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
             .min(1)
             .max(10)
             .describe(
-              "Restrict to entries with exactly this average score (rarely useful — prefer min_score/max_score for a range).",
+              "Restrict to entries with exactly this average score (rarely useful — prefer " +
+                "min_score/max_score for a range; it can't be combined with them).",
             )
             .optional(),
           min_score: minScore.optional(),
@@ -392,7 +402,8 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
           order_by: z
             .enum(ANIME_ORDER_BY)
             .describe(
-              "Field to order by. Beyond the plain fields: `added` = date MAL added the entry, " +
+              "Field to order by. Beyond the plain fields: `added` = date MAL added the entry " +
+                "(approved entries only, even with `unapproved`), " +
                 "`score_change_30d` = change in MAL score over the last 30 days (risers with sort=desc, " +
                 "fallers with asc), `score_spread` = standard deviation of user scores (higher = more " +
                 "divisive), `members_gained_7d` = net new members over 7 days (what is catching on now).",
@@ -404,7 +415,8 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
           page: page.optional(),
         })
         .refine(notBothQAndLetter, notBothQAndLetterError)
-        .refine(notYearAndRange, notYearAndRangeError),
+        .refine(notYearAndRange, notYearAndRangeError)
+        .refine(notScoreAndRange, notScoreAndRangeError),
       outputSchema: listPageSchema(animeSummarySchema),
       annotations: READ_ONLY,
       handler: (args) => tenrai.searchAnime(args),
@@ -447,7 +459,8 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
             .min(1)
             .max(10)
             .describe(
-              "Restrict to entries with exactly this average score (rarely useful — prefer min_score/max_score for a range).",
+              "Restrict to entries with exactly this average score (rarely useful — prefer " +
+                "min_score/max_score for a range; it can't be combined with them).",
             )
             .optional(),
           min_score: minScore.optional(),
@@ -479,7 +492,8 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
           page: page.optional(),
         })
         .refine(notBothQAndLetter, notBothQAndLetterError)
-        .refine(notYearAndRange, notYearAndRangeError),
+        .refine(notYearAndRange, notYearAndRangeError)
+        .refine(notScoreAndRange, notScoreAndRangeError),
       outputSchema: listPageSchema(mangaSummarySchema),
       annotations: READ_ONLY,
       handler: (args) => tenrai.searchManga(args),

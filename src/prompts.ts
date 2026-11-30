@@ -152,9 +152,9 @@ export function registerPrompts(server: McpServer, tenrai: TenraiClient): void {
               text:
                 `Find hidden-gem ${which}: high score but not widely known.\n` +
                 `Call ${topTool} with min_score=8, max_members=${maxMembers} and limit=25: highly ` +
-                "rated entries that few users have on their list. If the results are well-known titles " +
-                "anyway (those bounds were ignored), pick the ones whose members count is much lower than " +
-                "their score rank would suggest. Present 5-8 picks with title, score, members and a " +
+                "rated entries that few users have on their list. If the result carries a `notice` (the " +
+                "official-API fallback answered, which ignores those bounds), pick the ones whose members " +
+                "count is much lower than their score rank would suggest. Present 5-8 picks with title, score, members and a " +
                 "one-line reason each noting why it's underrated.",
             },
           },

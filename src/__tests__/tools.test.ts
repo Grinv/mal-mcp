@@ -479,6 +479,22 @@ test("get_top_anime shares the same 20000-page ceiling — verified live, top li
   assert.equal(mock.calls.length, 0);
 });
 
+test("search_anime/search_manga reject score together with min_score/max_score — Tenrai 400s on that", async (t) => {
+  const mock = mockFetch(() => jsonResponse({ data: [], pagination: {} }));
+  installFetch(t, mock);
+  const { client, close } = await connectServer({});
+  t.after(close);
+
+  for (const name of ["search_anime", "search_manga"]) {
+    for (const range of [{ min_score: 8 }, { max_score: 9 }]) {
+      const res = await client.callTool({ name, arguments: { q: "x", score: 9, ...range } });
+      assert.equal(res.isError, true, `${name} should reject score with ${Object.keys(range)[0]}`);
+      assert.match(toolText(res), /score.*cannot be combined with.*min_score/);
+    }
+  }
+  assert.equal(mock.calls.length, 0);
+});
+
 test("search_anime/search_manga reject letter together with q — Tenrai 400s on that combination", async (t) => {
   const mock = mockFetch(() => jsonResponse({ data: [], pagination: {} }));
   installFetch(t, mock);
