@@ -1379,6 +1379,39 @@ test("a rejected env refresh token isn't replayed against MAL on every call", as
   assert.notEqual(client.loginState(), "ready");
 });
 
+// A call that starts while a refresh is in flight waits for it, even when the old token still
+// looks fresh by the clock (the refresh began on a 401): it doesn't send that token again.
+test("a call during a refresh started by a 401 waits for the new token", async (t) => {
+  const { promise: release, resolve: answer } = Promise.withResolvers<void>();
+  const { promise: posted, resolve: onPost } = Promise.withResolvers<void>();
+  let oldTokenSent = 0;
+  installFetch(
+    t,
+    mockFetch(async (url, init) => {
+      if (url.includes("/oauth2/token")) {
+        onPost();
+        await release;
+        return jsonResponse({ access_token: "a1", refresh_token: "r1", expires_in: 3600 });
+      }
+      const auth = new Headers(init?.headers).get("authorization");
+      if (auth === "Bearer a1") return jsonResponse({ id: 1, name: "tester" });
+      oldTokenSent += 1;
+      return jsonResponse({ error: "invalid_token" }, { status: 401 });
+    }),
+  );
+  const client = new MalClient(
+    loadConfig({ MAL_CLIENT_ID: "id", MAL_ACCESS_TOKEN: "a0", MAL_REFRESH_TOKEN: "r0" }),
+    silentLogger(),
+  );
+  const first = client.getMyUserInfo(); // a0 (no known expiry) → 401 → refresh
+  await posted;
+  const second = client.getMyUserInfo(); // starts while that refresh is in flight
+  answer();
+  assert.equal((await first).name, "tester");
+  assert.equal((await second).name, "tester");
+  assert.equal(oldTokenSent, 1, "only the first call sent the rejected token");
+});
+
 test("a 401 that lands after another call already refreshed reuses that token", async (t) => {
   // Not coalesced by the single-flight refresh: by the time B's 401 arrives, A's refresh is over.
   let refreshCalls = 0;

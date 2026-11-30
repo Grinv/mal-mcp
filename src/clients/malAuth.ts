@@ -258,6 +258,9 @@ export class MalAuthManager {
   }
 
   async #ensureAccessToken(): Promise<string> {
+    // A refresh in flight means the current token is on its way out (expired, or MAL just
+    // answered 401 to it): wait for the new one instead of sending the old one again.
+    if (this.#refreshing) return this.#refresh();
     this.#syncStore();
     if (this.#hasFreshAccessToken()) return this.#state.accessToken;
     if (this.#canRefresh()) return this.#refresh();
