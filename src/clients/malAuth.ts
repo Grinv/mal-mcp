@@ -348,7 +348,7 @@ export class MalAuthManager {
     // A refresh token another process used a moment earlier may be refused (OAuth lets a server
     // revoke a used one; MAL doesn't today, checked live, but nothing promises it); and one
     // using the right Client ID may have logged in since. A pair saved meanwhile is the newer save
-    // (#sync): carry on with it. Only a store that still holds the refused pair is wiped below.
+    // (#sync): carry on with it.
     const stored = this.#store?.load();
     if (this.#sync(stored)) return this.#state.accessToken;
     if (refused === "other_client") {
@@ -362,7 +362,10 @@ export class MalAuthManager {
     // restart: the emptied store owns the tokens, see the constructor; #refreshToken reads only
     // the state). Logged: it ends the login, and where the refused login may still be found.
     this.#state = NO_TOKENS;
-    const failure = this.#persist({ stored });
+    // Only a file that holds the refused pair is emptied: one whose save failed earlier may still
+    // hold a different, older login, which isn't this verdict's to end.
+    const other = typeof stored === "object" && stored.refreshToken !== sent;
+    const failure = other ? undefined : this.#persist({ stored });
     // The env tokens are named only when they are the refused login: a restart with no token file
     // seeds from them again. (An env access token goes with it: same login, and it would read as
     // ready.)
@@ -376,11 +379,13 @@ export class MalAuthManager {
       ? `nothing is stored${env ? `, so a restart seeds from ${env} again: remove it` : ""}`
       : stored === "unusable"
         ? `left ${this.#store.path} as it is (${UNUSABLE_STORE})`
-        : failure
-          ? `could not save that to ${this.#store.path} (${failure}), so a restart may send the ` +
-            `refused token again: remove it from that file (if it still holds it)` +
-            (env ? ` and from ${env}` : "")
-          : `cleared ${this.#store.path}`;
+        : other
+          ? `left ${this.#store.path} as it is (it holds another pair, not the refused one)`
+          : failure
+            ? `could not save that to ${this.#store.path} (${failure}), so a restart may send the ` +
+              `refused token again: remove it from that file (if it still holds it)` +
+              (env ? ` and from ${env}` : "")
+            : `cleared ${this.#store.path}`;
     this.#logger.warn(
       `MyAnimeList rejected the refresh token (${err.message}); ${where}. Run login_mal.`,
     );

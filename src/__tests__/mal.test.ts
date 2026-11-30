@@ -708,8 +708,8 @@ test("an already-cancelled call starts no refresh", async (t) => {
   assert.equal(tokenPosts, 0);
 });
 
-// The env refresh token only seeds the state at start: a stored pair with no refresh token (an
-// older build saved logins like that) must not fall back to it later, so it needs a new login.
+// The env refresh token only seeds the state at start: a state with no refresh token must not fall
+// back to it later, so it needs a new login (docs/policies.md "a state with no refresh token").
 test("a login without a refresh token never refreshes with the env one", async (t) => {
   const storePath = tempStorePath("login-no-refresh");
   rmSync(storePath, { force: true });
@@ -1123,6 +1123,42 @@ describe("token store shared by several server processes", () => {
     });
     assert.equal((await client.getMyUserInfo()).name, "the login");
     assert.deepEqual(posted, ["R-login"]);
+  });
+
+  // A dead verdict empties the file only when it holds the refused pair: after a failed save it
+  // may still hold an older one, which isn't this verdict's to end.
+  test("a dead verdict leaves a file that holds another pair than the refused one", async (t) => {
+    const storePath = tempStorePath("dead-other-pair");
+    rmSync(storePath, { force: true });
+    t.after(() => rmSync(storePath, { force: true }));
+    const older = { accessToken: "aP", refreshToken: "rP", expiresAt: 0 };
+    new TokenStore(storePath, silentLogger()).save(older);
+    installFetch(
+      t,
+      mockFetch((url, init) => {
+        if (!url.includes("/oauth2/token")) return jsonResponse({ id: 1, name: "tester" });
+        const sent = new URLSearchParams(String(init?.body ?? "")).get("refresh_token");
+        return sent === "rP" // expires_in 1: past the refresh skew, so the next call refreshes
+          ? jsonResponse({ access_token: "a1", refresh_token: "r1", expires_in: 1 })
+          : jsonResponse({ error: "invalid_grant" }, { status: 400 });
+      }),
+    );
+    const store = new TokenStore(storePath, silentLogger());
+    const client = new MalClient(
+      loadConfig({ MAL_CLIENT_ID: "id", HTTP_RETRIES: "0" }),
+      silentLogger(),
+      store,
+    );
+    const save = t.mock.method(store, "save", () => {
+      throw new Error("EACCES");
+    });
+    await client.getMyUserInfo(); // refreshed rP → r1, but the save failed: the file holds rP
+    save.mock.restore();
+    await assert.rejects(
+      client.getMyUserInfo(),
+      (e: ApiError) => e.hint === "refresh_token_rejected",
+    );
+    assert.deepEqual(JSON.parse(readFileSync(storePath, "utf8")), older);
   });
 
   // Not a logout: a running server keeps its cached pair and writes it back on its next refresh.
