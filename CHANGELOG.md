@@ -38,7 +38,6 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Exclude R+ and Rx anime from `sfw: true` results served by the official-API fallback, as Tenrai does: MyAnimeList marks some of them safe.
 - Say why the personal-list tools can't run — no `MAL_CLIENT_ID`, no login yet, a saved login MyAnimeList refused to renew, or an unreadable token file — instead of one text telling the user to register an app and set `MAL_CLIENT_ID` even when both were done.
 - Use a login another server process saved from the next call on, and don't let a token refresh save over it: every server process now reads the shared token file before each call.
-- Leave a token file this build can't read as it is on a refresh or a rejected refresh token; only `login_mal` replaces it.
 - Treat a MyAnimeList token response without a refresh token or an expiry as unreadable, rather than saving a login that can't be renewed.
 - Keep a newer `login_mal` when an older attempt's code exchange finishes after it, instead of replacing it with the older login.
 - Mask an authorization code pasted bare into `submit_mal_redirect` in logs, as one in a redirect URL already was.

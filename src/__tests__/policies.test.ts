@@ -212,58 +212,44 @@ for (const [label, reply, dead, hint] of VERDICTS) {
   });
 }
 
-// The dead-verdict warning never claims "cleared" for a save that failed, and doesn't guess what a
-// restart will find: it says where the refused token may still be (the file, the env).
-for (const [label, hadFile, envToken] of [
-  ["a token file that couldn't be emptied", true, "R"],
-  ["no token file, and none could be written", false, "R"],
-  ["a token file that couldn't be emptied, refused token not the env one", true, "R-env-spent"],
-] as const) {
-  test(
-    `logs: a dead verdict with ${label} says where the refused token may remain`,
-    { skip: process.platform === "win32" || process.getuid?.() === 0 },
-    async (t) => {
-      const dir = join(tmpdir(), `mal-mcp-policy-${randomUUID()}`);
-      mkdirSync(dir);
-      t.after(() => {
-        chmodSync(dir, 0o700);
-        rmSync(dir, { recursive: true, force: true });
-      });
-      const storePath = join(dir, "tokens.json");
-      if (hadFile) {
-        new TokenStore(storePath, silentLogger()).save({
-          accessToken: "old",
-          refreshToken: "R",
-          expiresAt: 0,
-        });
-      }
-      chmodSync(dir, 0o500); // readable, not writable: the save of the emptied state fails
-      installFetch(
-        t,
-        mockFetch((url) =>
-          url.includes("/oauth2/token")
-            ? real("token-refresh-garbage")()
-            : jsonResponse({ error: "invalid_token" }, { status: 401 }),
-        ),
-      );
-      const logger = recordingLogger();
-      const client = new MalClient(
-        loadConfig({ MAL_CLIENT_ID: "cid", HTTP_RETRIES: "0", MAL_REFRESH_TOKEN: envToken }),
-        logger,
-        new TokenStore(storePath, logger),
-      );
-      await assert.rejects(() => client.getMyUserInfo());
-      const log = logger.lines.join("\n");
-      assert.match(
-        log,
-        /could not save that to .*may send the refused token again: remove it from that file/,
-      );
-      // The env is named only when its token is the one refused.
-      assert.equal(/MAL_REFRESH_TOKEN/.test(log), envToken === "R", log);
-      assert.doesNotMatch(log, /it works for now|; cleared /);
-    },
-  );
-}
+// The dead-verdict warning never claims "cleared" for a save that failed: it says it couldn't.
+test(
+  "logs: a dead verdict whose file can't be emptied says so",
+  { skip: process.platform === "win32" || process.getuid?.() === 0 },
+  async (t) => {
+    const dir = join(tmpdir(), `mal-mcp-policy-${randomUUID()}`);
+    mkdirSync(dir);
+    t.after(() => {
+      chmodSync(dir, 0o700);
+      rmSync(dir, { recursive: true, force: true });
+    });
+    const storePath = join(dir, "tokens.json");
+    new TokenStore(storePath, silentLogger()).save({
+      accessToken: "old",
+      refreshToken: "R",
+      expiresAt: 0,
+    });
+    chmodSync(dir, 0o500); // readable, not writable: the save of the emptied state fails
+    installFetch(
+      t,
+      mockFetch((url) =>
+        url.includes("/oauth2/token")
+          ? real("token-refresh-garbage")()
+          : jsonResponse({ error: "invalid_token" }, { status: 401 }),
+      ),
+    );
+    const logger = recordingLogger();
+    const client = new MalClient(
+      loadConfig({ MAL_CLIENT_ID: "cid", HTTP_RETRIES: "0" }),
+      logger,
+      new TokenStore(storePath, logger),
+    );
+    await assert.rejects(() => client.getMyUserInfo());
+    const log = logger.lines.join("\n");
+    assert.match(log, new RegExp(`could not clear ${storePath}`));
+    assert.doesNotMatch(log, /; cleared /);
+  },
+);
 
 test("logs: each row of the policy table", async (t) => {
   const logger = recordingLogger();
@@ -495,10 +481,9 @@ test("hints: each row of the policy table", async (t) => {
 // The env tokens only start a store that doesn't exist yet: a rotating refresh token is spent
 // after first use, and an emptied store is "logged out", not absent — so a restart neither replays
 // the dead env token nor claims the tools work. The log says how to start from env again.
-// One rule for a file that exists: it wins. One this build can't read or parse may be another
-// build's live tokens (a downgrade), so the env doesn't shadow it and nothing but a login
-// overwrites it; the log says how to use the env tokens.
-test("token state: a store file that can't be parsed still wins over the env", (t) => {
+// A file this build can't read or parse holds no login: warned, the env tokens start the state,
+// and the next save replaces the file.
+test("token state: a store file that can't be parsed reads as none", (t) => {
   const storePath = join(tmpdir(), `mal-mcp-policy-${randomUUID()}.json`);
   t.after(() => rmSync(storePath, { force: true }));
   writeFileSync(storePath, "{not json");
@@ -508,9 +493,8 @@ test("token state: a store file that can't be parsed still wins over the env", (
     logger,
     new TokenStore(storePath, logger),
   );
-  assert.notEqual(client.loginState(), "ready");
-  assert.equal(readFileSync(storePath, "utf8"), "{not json", "left as it was");
-  assert.ok(logger.lines.some((l) => /delete that file/.test(l)));
+  assert.equal(client.loginState(), "ready", "seeded from the env");
+  assert.ok(logger.lines.some((l) => /not valid JSON/.test(l)));
 });
 
 test("token state: a restart after a dead verdict keeps the store, not the env token", async (t) => {

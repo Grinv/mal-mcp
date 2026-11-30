@@ -92,9 +92,9 @@ is an older login from then on (MAL doesn't revoke a used refresh token today,
 but nothing promises that). Once the file exists it wins,
 also when MAL rejected the refresh token and the file was left empty: the dead
 token is never sent again, and the server logs that the env vars are unused.
-Run `login_mal`, or stop the servers and delete the file to start from new env tokens (a running server writes its tokens back on its next refresh). (A file
-that can't be read or parsed wins too, since another version may still read it;
-the server logs a warning.)
+Run `login_mal`, or stop the servers and delete the file to start from new env tokens (a running server writes its tokens back on its next refresh). A file
+that can't be read or parsed counts as none: the server logs a warning, starts from
+the env tokens if set, and the next save replaces it.
 
 To obtain these by hand (PKCE `plain`, no secret):
 

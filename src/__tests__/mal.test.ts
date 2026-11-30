@@ -778,8 +778,8 @@ describe("token store shared by several server processes", () => {
   }
 
   // What another process writes to the store while our refresh is in flight (docs/policies.md
-  // "Token state"): a pair, the newer save, wins and answers; a file this build can't read is
-  // left alone. Either way the next call needs no further refresh.
+  // "Token state"): a pair, the newer save, wins and answers; an unreadable file is replaced by
+  // ours. Either way the next call needs no further refresh.
   const fresh = Date.now() + 3_600_000;
   const SAVED_MEANWHILE: { name: string; write: string; answers: string; kept: boolean }[] = [
     {
@@ -788,7 +788,8 @@ describe("token store shared by several server processes", () => {
       answers: "new login",
       kept: true,
     },
-    { name: "a file this build can't read", write: '{"v":99}', answers: "refreshed", kept: true },
+    // Not a pair: an unreadable file is replaced by ours, which works.
+    { name: "a file this build can't read", write: '{"v":99}', answers: "refreshed", kept: false },
   ];
   for (const row of SAVED_MEANWHILE) {
     test(`a refresh meeting ${row.name} saved meanwhile`, async (t) => {
@@ -828,38 +829,6 @@ describe("token store shared by several server processes", () => {
       assert.equal(tokenPosts, 1, "no further refresh");
     });
   }
-
-  test("a dead-token verdict leaves a file this build can't read as it is", async (t) => {
-    const storePath = tempStorePath("dead-unusable");
-    rmSync(storePath, { force: true });
-    t.after(() => rmSync(storePath, { force: true }));
-    new TokenStore(storePath, silentLogger()).save({
-      accessToken: "a0",
-      refreshToken: "r0",
-      expiresAt: 0,
-    });
-    installFetch(
-      t,
-      mockFetch(() => {
-        writeFileSync(storePath, '{"v":99}'); // another build, mid-refresh
-        return jsonResponse({ error: "invalid_grant" }, { status: 400 });
-      }),
-    );
-    const logger = recordingLogger();
-    const client = new MalClient(
-      loadConfig({ MAL_CLIENT_ID: "id", HTTP_RETRIES: "0" }),
-      logger,
-      new TokenStore(storePath, silentLogger()),
-    );
-    await assert.rejects(
-      client.getMyUserInfo(),
-      (e: ApiError) => e.hint === "refresh_token_rejected",
-    );
-    assert.equal(readFileSync(storePath, "utf8"), '{"v":99}');
-    // Not "remove the refused token from that file": it holds another build's tokens.
-    assert.ok(logger.lines.some((l) => l.includes("as it is (this build can't read")));
-    assert.ok(!logger.lines.some((l) => l.includes("remove it from that file")));
-  });
 
   // MAL always sends both (live): a reply without one is unreadable, and the stored pair is kept.
   for (const missing of ["refresh_token", "expires_in"] as const)
@@ -1123,87 +1092,6 @@ describe("token store shared by several server processes", () => {
     });
     assert.equal((await client.getMyUserInfo()).name, "the login");
     assert.deepEqual(posted, ["R-login"]);
-  });
-
-  // The file may hold another pair than the refused one (our save of a newer one failed): not
-  // the verdict's to end — the call carries on with it, as a restart would.
-  test("a dead verdict carries on with another pair the file holds", async (t) => {
-    const storePath = tempStorePath("dead-other-pair");
-    rmSync(storePath, { force: true });
-    t.after(() => rmSync(storePath, { force: true }));
-    new TokenStore(storePath, silentLogger()).save({
-      accessToken: "aP",
-      refreshToken: "rP",
-      expiresAt: 0,
-    });
-    const posted: string[] = [];
-    installFetch(
-      t,
-      mockFetch((url, init) => {
-        if (!url.includes("/oauth2/token")) return jsonResponse({ id: 1, name: "tester" });
-        const sent = new URLSearchParams(String(init?.body ?? "")).get("refresh_token")!;
-        posted.push(sent);
-        return sent === "rP" // expires_in 1: past the refresh skew, so the next call refreshes
-          ? jsonResponse({ access_token: `a${posted.length}`, refresh_token: "r1", expires_in: 1 })
-          : jsonResponse({ error: "invalid_grant" }, { status: 400 });
-      }),
-    );
-    const store = new TokenStore(storePath, silentLogger());
-    const client = new MalClient(
-      loadConfig({ MAL_CLIENT_ID: "id", HTTP_RETRIES: "0" }),
-      silentLogger(),
-      store,
-    );
-    const save = t.mock.method(store, "save", () => {
-      throw new Error("EACCES");
-    });
-    await client.getMyUserInfo(); // refreshed rP → r1, but the save failed: the file holds rP
-    save.mock.restore();
-    assert.equal((await client.getMyUserInfo()).name, "tester", "r1 refused: carried on with rP");
-    assert.deepEqual(posted, ["rP", "r1", "rP"]);
-    assert.equal(client.loginState(), "ready");
-  });
-
-  // The other pair's access token isn't trusted: its refresh token was spent by us, and after the
-  // app was revoked every token is dead — the call gets the verdict's advice, not a bare 401.
-  test("a dead verdict carrying on with another pair refreshes it, so a revoked app ends there", async (t) => {
-    const storePath = tempStorePath("dead-other-revoked");
-    rmSync(storePath, { force: true });
-    t.after(() => rmSync(storePath, { force: true }));
-    const older = { accessToken: "aP", refreshToken: "rP", expiresAt: Date.now() + 3_600_000 };
-    new TokenStore(storePath, silentLogger()).save(older);
-    let revoked = false;
-    installFetch(
-      t,
-      mockFetch((url, init) => {
-        if (url.includes("/oauth2/token")) {
-          return revoked
-            ? jsonResponse({ error: "invalid_grant" }, { status: 400 })
-            : jsonResponse({ access_token: "a1", refresh_token: "r1", expires_in: 3600 });
-        }
-        const auth = new Headers(init?.headers).get("authorization");
-        return !revoked && auth === "Bearer a1"
-          ? jsonResponse({ id: 1, name: "tester" })
-          : jsonResponse({ error: "invalid_token" }, { status: 401 });
-      }),
-    );
-    const store = new TokenStore(storePath, silentLogger());
-    const client = new MalClient(
-      loadConfig({ MAL_CLIENT_ID: "id", HTTP_RETRIES: "0" }),
-      silentLogger(),
-      store,
-    );
-    const save = t.mock.method(store, "save", () => {
-      throw new Error("EACCES");
-    });
-    // aP gets a 401 → refresh rP → a1/r1, whose save fails: the file keeps the older pair.
-    await client.getMyUserInfo();
-    save.mock.restore();
-    revoked = true; // the user revokes the app: every token is dead now
-    await assert.rejects(
-      client.getMyUserInfo(),
-      (e: ApiError) => e.hint === "refresh_token_rejected",
-    );
   });
 
   // Every process sharing a file another process emptied (its dead verdict) reaches its own

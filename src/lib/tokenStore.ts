@@ -32,8 +32,8 @@ export class TokenStore {
   }
 
   /** The persisted state; `undefined` when there is no file; `"unusable"` (warned) when there
-   *  is one this build can't read or understand — a file is never treated as absent, so it is
-   *  neither shadowed by the env tokens nor overwritten except by a new login (malAuth.ts). */
+   *  is one this build can't read or understand — it holds no login, and the next save replaces
+   *  it (malAuth.ts); loginState() says so when there is no token at all. */
   load(): TokenState | "unusable" | undefined {
     const result = this.#read();
     if (typeof result !== "string") {
