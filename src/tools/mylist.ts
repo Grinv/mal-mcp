@@ -164,9 +164,10 @@ export function registerMyListTools(server: McpServer, mal: MalClient, logger: L
         comments: z.string().describe("Free-text comments.").optional(),
       }),
       outputSchema: ListStatusUpdateResponseSchema,
+      // Destructive: a sent field overwrites what was stored (and `completed` the progress).
       annotations: {
         readOnlyHint: false,
-        destructiveHint: false,
+        destructiveHint: true,
         idempotentHint: true,
         openWorldHint: true,
       },
@@ -206,9 +207,10 @@ export function registerMyListTools(server: McpServer, mal: MalClient, logger: L
         comments: z.string().describe("Free-text comments.").optional(),
       }),
       outputSchema: ListStatusUpdateResponseSchema,
+      // Destructive: a sent field overwrites what was stored (and `completed` the progress).
       annotations: {
         readOnlyHint: false,
-        destructiveHint: false,
+        destructiveHint: true,
         idempotentHint: true,
         openWorldHint: true,
       },

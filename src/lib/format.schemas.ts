@@ -513,7 +513,7 @@ export const stackSummarySchema = z.strictObject({
   mal_id: z.int().positive(),
   title: z.string().optional(),
   description: z.string().optional(),
-  stack_type: z.string().optional(),
+  stack_type: z.string(),
   author_username: z.string().optional(),
   entry_count: z.int().nonnegative().optional(),
   restack_count: z.int().nonnegative().optional(),

@@ -43,6 +43,9 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Mask an authorization code pasted bare into `submit_mal_redirect` in logs, as one in a redirect URL already was.
 - Leave out a field an upstream sends as an empty string (the official-API fallback's missing English or Japanese title and background, and any Tenrai text) instead of showing `""`, and say "Not scheduled once per week" for an irregular broadcast on the fallback, as Tenrai does, instead of "Others at …".
 - Reject `score` together with `min_score`/`max_score` in `search_anime`/`search_manga` with a clear message instead of Tenrai's 400, and correct the seasonal tools' `sort` default (A-Z for a title order) and `order_by=added` (approved entries only) in their descriptions.
+- Correct tool descriptions found wrong in a full check against live Tenrai: `sort`'s default and whether it applies without `order_by` (search lists lowest first by default; producers, magazines and interest stacks sort on their own), `get_upcoming_season` (every not-yet-aired anime, not just next season), the search fallback's `sfw_strict`, and an unknown news `tag` returning an empty list.
+- Mark `update_my_anime_status`/`update_my_manga_status` as destructive (a sent field overwrites the stored one) and `login_mal` as not destructive; `login_mal` names the Redirect URI to register.
+- Require `stack_type` on interest stacks, which tells which tool each entry chains into.
 - Tell the agent to fix `MAL_CLIENT_ID` when MyAnimeList rejects it: at login or refresh instead of to log in again, and when it is why the official-API fallback couldn't cover a Tenrai outage.
 - Don't send a personal-list update whose call was cancelled before it (or its retry) went out.
 - Explain a bad `submit_mal_redirect` paste (access denied, no `code`, blank) or a redirect from an earlier `login_mal` attempt, instead of reporting an internal error or a bare "rejected as invalid".

@@ -976,7 +976,7 @@ export function summarizeNewsItem(n: RawNewsItem): Out<typeof newsItemSchema> {
 export const rawStackSchema = z.looseObject({
   mal_id: id(),
   url: text(),
-  stack_type: text(),
+  stack_type: z.string(), // always sent (spec: required); routes each entry to get_anime/get_manga
   title: text(),
   description: text(),
   author_username: text(),

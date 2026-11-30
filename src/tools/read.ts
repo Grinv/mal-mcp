@@ -85,6 +85,30 @@ const mangaStatus = z.enum(MANGA_STATUSES).describe("Filter by publication statu
 const sortDir = z
   .enum(SORT_DIRS)
   .describe("Sort direction. Only takes effect together with `order_by`; ignored on its own.");
+// search_anime/search_manga: the same, and ascending by default (verified live: order_by=score
+// lists 1.89, 2.03, … first; order_by=members lists 0-member entries first).
+const searchSortDir = z
+  .enum(SORT_DIRS)
+  .describe(
+    "Sort direction. Only takes effect together with `order_by`, and defaults to asc " +
+      "(lowest/fewest first): pass desc for the highest score or most members first.",
+  );
+// Directories (producers, magazines) sort on their own too, ascending by default (verified live:
+// /producers lists ids 1, 2, 3, and with sort=desc alone 3428, 3426, 3425).
+const directorySortDir = z
+  .enum(SORT_DIRS)
+  .describe(
+    "Sort direction; defaults to asc, and applies with or without `order_by`: pass desc for " +
+      "the most `count` first.",
+  );
+// Interest stacks sort on their own too, newest first by default (verified live: /stacks lists
+// 94493, 94487, … and with sort=asc alone 11, 12, 13).
+const stackSortDir = z
+  .enum(SORT_DIRS)
+  .describe(
+    "Sort direction; defaults to desc (newest/largest first), or asc (A-Z) for `title`, and " +
+      "applies with or without `order_by`.",
+  );
 // Tenrai v1.0.24: every `limit`-taking list endpoint shares one 100-per-page ceiling (verified
 // live — `limit=101` is a 400 "must be <= 100").
 const limit = z.int().min(1).max(100).describe("Max results per page (1-100).");
@@ -331,7 +355,7 @@ const SEASON_FALLBACK_NOTE =
  *  `stack_type`; the per-title ones add `id`). */
 const stackListParams = {
   order_by: stackOrderBy.optional(),
-  sort: sortDir.optional(),
+  sort: stackSortDir.optional(),
   spoilers: stackTriState("stacks flagged as containing spoilers"),
   challenges: stackTriState("challenge stacks (watch-along style lists)"),
   official: stackTriState("official MAL-editorial stacks"),
@@ -353,7 +377,8 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
         "transparently retries via the official API, which " +
         "ignores every filter except `q`/`sfw`/`limit`/`page` (`type`/`status`/`genres`/`genres_exclude`/" +
         "`rating`/`score`/`min_score`/`max_score`/`min_scored_by`/`max_scored_by`/`year`/`min_year`/`max_year`/`ids`/`letter`/`producers`/`start_date`/`end_date`/" +
-        "`unapproved`/`order_by`/`sort` are silently dropped), " +
+        "`unapproved`/`order_by`/`sort` are silently dropped, and `sfw_strict` degrades to the " +
+        "same filtering as `sfw`), " +
         `always returns empty ${gapList(ANIME_LIST_FALLBACK_GAPS)} (no official-API ` +
         "equivalent for any of these), and — for a query with no real title match — comes back with a page of " +
         "unrelated anime instead of an empty result (a quirk of the official search endpoint " +
@@ -409,7 +434,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
                 "divisive), `members_gained_7d` = net new members over 7 days (what is catching on now).",
             )
             .optional(),
-          sort: sortDir.optional(),
+          sort: searchSortDir.optional(),
           ...sfwParams,
           limit: limit.optional(),
           page: page.optional(),
@@ -432,7 +457,8 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
         "transparently retries via the official API, which " +
         "ignores every filter except `q`/`sfw`/`limit`/`page` (`type`/`status`/`genres`/`genres_exclude`/" +
         "`score`/`min_score`/`max_score`/`min_scored_by`/`max_scored_by`/`year`/`min_year`/`max_year`/`ids`/`letter`/`magazines`/`start_date`/`end_date`/" +
-        "`unapproved`/`order_by`/`sort` are silently dropped), " +
+        "`unapproved`/`order_by`/`sort` are silently dropped, and `sfw_strict` degrades to the " +
+        "same filtering as `sfw`), " +
         `always returns empty ${gapList(MANGA_LIST_FALLBACK_GAPS)} (no official-API equivalent), and — for` +
         " a query with no real title match — comes back with a page of " +
         "unrelated manga instead of an empty result (a quirk of the official search endpoint " +
@@ -486,7 +512,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
                 "divisive), `members_gained_7d` = net new members over 7 days (what is catching on now).",
             )
             .optional(),
-          sort: sortDir.optional(),
+          sort: searchSortDir.optional(),
           ...sfwParams,
           limit: limit.optional(),
           page: page.optional(),
@@ -647,7 +673,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
         "(`episodes_watched`, not `chapters_read` — that field is manga-only), and community " +
         "reaction counts. `limit` (default 5) caps how many of the fetched page's " +
         "reviews come back — it does not itself fetch further pages, use `page` for Tenrai's " +
-        "own ~20-per-page listing. `sort`/`preliminary`/`spoilers`/`sentiment` filter/order the " +
+        "own 20-per-page listing. `sort`/`preliminary`/`spoilers`/`sentiment` filter/order the " +
         "underlying set before that cap is applied. Get the mal_id from search_anime.",
       inputSchema: z.strictObject({
         id: malId,
@@ -711,7 +737,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
         "(`chapters_read`, not `episodes_watched` — that field is anime-only), and community " +
         "reaction counts. `limit` (default 5) caps how many of the fetched " +
         "page's reviews come back — it does not itself fetch further pages, use `page` for " +
-        "Tenrai's own ~20-per-page listing. `sort`/`preliminary`/`spoilers`/`sentiment` " +
+        "Tenrai's own 20-per-page listing. `sort`/`preliminary`/`spoilers`/`sentiment` " +
         "filter/order the underlying set before that cap is applied. Get the mal_id from " +
         "search_manga.",
       inputSchema: z.strictObject({
@@ -802,8 +828,9 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
       title: "Get seasonal anime",
       description:
         "List anime from a given season — supply both `year` and `season` together, or omit both " +
-        "for the current season; supplying only one is treated as omitting both. For next " +
-        "season's lineup use get_upcoming_season instead. " +
+        "for the current season; supplying only one is treated as omitting both — a future season " +
+        "works too (e.g. next season's lineup). For everything not yet aired, undated titles " +
+        "included, use get_upcoming_season. " +
         SEASON_FALLBACK_NOTE,
       inputSchema: z.strictObject({
         year: z.int().min(1900).max(2100).describe("Four-digit year, e.g. 2024.").optional(),
@@ -821,7 +848,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
         "Get the anime broadcast schedule (air times in JST), optionally for a single weekday " +
         "or for today/tomorrow (or the `unknown`/`other` buckets Tenrai uses for shows with no " +
         "fixed weekly slot). " +
-        "`broadcast` is only present for currently-airing shows. Defaults to 25 results if " +
+        "Shows in the `unknown` bucket carry no `broadcast`. Defaults to 25 results if " +
         "`limit` is omitted; use `page` for further results.",
       inputSchema: z.strictObject({
         day: z
@@ -997,7 +1024,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
       title: "Get a random anime",
       description:
         "Return one random anime (core details: no `relations`/`streaming`/`opening_themes`/" +
-        "`ending_themes`/`external` — call get_anime with the returned mal_id for those). " +
+        "`ending_themes`/`external`/`moreinfo` — call get_anime with the returned mal_id for those). " +
         "Good for discovery / suggestions. No " +
         "official-API fallback exists for this tool — it always needs Tenrai itself to be " +
         "reachable.",
@@ -1010,8 +1037,8 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
       name: "get_random_manga",
       title: "Get a random manga",
       description:
-        "Return one random manga (core details: no `relations`/`external` — call get_manga " +
-        "with the returned mal_id for those). Good for discovery / suggestions. No " +
+        "Return one random manga (core details: no `relations`/`external`/`moreinfo` — call " +
+        "get_manga with the returned mal_id for those). Good for discovery / suggestions. No " +
         "official-API fallback exists for this tool — it always needs Tenrai itself to be " +
         "reachable.",
       inputSchema: z.strictObject({ ...sfwParams }),
@@ -1023,9 +1050,11 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
       name: "get_upcoming_season",
       title: "Get upcoming season anime",
       description:
-        "List anime scheduled for the upcoming season. Use get_seasonal_anime for the current or a " +
-        "specific past season. " +
-        SEASON_FALLBACK_NOTE,
+        "List anime not yet aired — every future season and undated titles too, not just next " +
+        "season. For one specific season (the next one, the current one, a past one) use " +
+        "get_seasonal_anime with `year` and `season`. " +
+        SEASON_FALLBACK_NOTE +
+        " During that fallback only next season's anime come back.",
       inputSchema: z.strictObject({
         ...seasonListParams,
       }),
@@ -1067,7 +1096,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
       description:
         "List or search anime producers and studios with their MAL IDs and counts. Use `q` to " +
         "search by name, then get_producer for one studio's full profile (about text, external " +
-        "links).",
+        "links), or look up an ID here for search_anime's `producers` filter.",
       inputSchema: z.strictObject({
         q: qText.describe("Filter by name.").optional(),
         order_by: z
@@ -1077,7 +1106,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
               "date, `debut`/`last_credit` = start year of the earliest/latest credited anime.",
           )
           .optional(),
-        sort: sortDir.optional(),
+        sort: directorySortDir.optional(),
         letter: letterFilter.optional(),
         limit: limit.optional(),
         page: page.optional(),
@@ -1108,7 +1137,7 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
       inputSchema: z.strictObject({
         q: qText.describe("Filter by name.").optional(),
         order_by: z.enum(MAGAZINE_ORDER_BY).describe("Field to order by.").optional(),
-        sort: sortDir.optional(),
+        sort: directorySortDir.optional(),
         letter: letterFilter.optional(),
         limit: limit.optional(),
         page: page.optional(),
@@ -1317,7 +1346,12 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
               "result's title visibly contains the term.",
           )
           .optional(),
-        tag: z.string().max(300).describe("Filter by topic tag.").optional(),
+        tag: z
+          .string()
+          .min(1)
+          .max(300)
+          .describe("Filter by topic tag. An unrecognized tag returns an empty list, not an error.")
+          .optional(),
         ...sfwParams,
         limit: limit.optional(),
         page: page.optional(),

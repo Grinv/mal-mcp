@@ -37,15 +37,17 @@ export function registerLoginTools(server: McpServer, mal: MalClient, logger: Lo
       description:
         "Authorize the personal-list tools with your MyAnimeList account (one-time). " +
         "Prerequisite: register a MAL API app of type 'other' at " +
-        "https://myanimelist.net/apiconfig with Redirect URI set to this server's " +
-        "localhost callback, and set MAL_CLIENT_ID in the server env. Calling this returns " +
+        "https://myanimelist.net/apiconfig with Redirect URI http://localhost:8080/callback (the " +
+        "port is MAL_OAUTH_PORT, default 8080), and set MAL_CLIENT_ID in the server env. " +
+        "Calling this returns " +
         "an authorization URL: open it, log in, and click Allow. If your browser is on the " +
         "same machine as the server and the callback port is free, login completes " +
         "automatically; otherwise (a remote/headless host, or the port is busy) copy the URL " +
-        "you land on and pass it to submit_mal_redirect.",
+        "you land on and pass it to submit_mal_redirect. Calling it again starts a new login: " +
+        "the previous authorization URL no longer completes.",
       inputSchema: z.strictObject({}),
       outputSchema: startLoginResultSchema,
-      annotations: { readOnlyHint: false, openWorldHint: true },
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
       handler: async () => {
         if (!mal.hasClientId()) throw new ToolError("not_configured", NO_CLIENT_ID);
         const { authorizeUrl, redirectUri, listening } = await mal.startLogin();

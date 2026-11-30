@@ -748,10 +748,16 @@ test("summarizeStack keeps entry order, curator score and note, and clips a long
 });
 
 test("summarizeStacks drops a stack with no mal_id instead of failing the page", () => {
-  const r = summarizeStacks([{ mal_id: 1, title: "Keeps" }, { title: "Dropped" }], {
-    current_page: 1,
-    has_next_page: false,
-  }) as { results: { mal_id: number }[] };
+  const r = summarizeStacks(
+    [
+      { mal_id: 1, stack_type: "anime", title: "Keeps" },
+      { stack_type: "anime", title: "Dropped" },
+    ],
+    {
+      current_page: 1,
+      has_next_page: false,
+    },
+  ) as { results: { mal_id: number }[] };
   assert.equal(r.results.length, 1);
   assert.equal(r.results[0]!.mal_id, 1);
 });

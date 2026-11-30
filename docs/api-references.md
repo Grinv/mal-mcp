@@ -151,7 +151,13 @@ json.load(open('notes/tenrai-openapi-spec.json'))..."`) instead of re-fetching
       and `min_year`/`max_year` (by start date), `ids`, `filler` and the news `limit` behave as
       the tool descriptions say; `/schedules` `today`/`tomorrow` follow the date in Japan
       (`today` at 10:13 UTC Monday returned only Monday shows; the 15:00 UTC rollover itself is
-      from Tenrai's spec, not observed).
+      from Tenrai's spec, not observed). `sort`'s default and scope differ by route (checked
+      live 2026-11-30): `/anime`/`/manga` apply it only with `order_by` and default to `asc`
+      (`order_by=score` lists 1.89 first); `/producers` and `/magazines` apply it on its own and
+      default to `asc`; `/stacks` applies it on its own and defaults to `desc` (newest first).
+      `/seasons/upcoming` is every not-yet-aired anime (435, mostly undated), not next season.
+      An unknown news `tag` returns an empty list, not an error. In `/schedules`, `unknown`
+      entries are airing but carry no `broadcast`.
     - `q` is capped at 300 characters on every route (301 → 400); every `q`
       field in `read.ts` carries `.max(300)`.
     - `sort` only applies together with `order_by` — on its own it's ignored (identical order
@@ -186,6 +192,13 @@ invalid JSON, or a 200 with no `data`; a real 404/400 is an answer, not an outag
 retried here). See [auth.md](auth.md) for the three credential tiers (none / Client
 ID / OAuth token) and exactly what each one unlocks.
 
+- **Personal-list behaviour checked live** (the maintainer's account, captured and reverted):
+  - `status: completed` makes MAL fill in the full progress — with `num_watched_episodes: 0`
+    it stored 26 episodes; with `num_chapters_read: 0`, 162 chapters and 18 volumes
+    (2026-11-28). `update_my_*_status` says so.
+  - `GET /users/@me` returns `anime_statistics` only: `fields=anime_statistics,manga_statistics`
+    comes back without `manga_statistics`, silently (2026-11-30). `get_my_user_info` says so.
+
 > **Why reads default to Tenrai, not this API.** This API can serve public
 > data without OAuth via an `X-MAL-CLIENT-ID` header, but that still requires
 > a registered MAL application (a Client ID) — our read tools must work with
@@ -211,8 +224,7 @@ ID / OAuth token) and exactly what each one unlocks.
 > API covers most of Tenrai's `detailed: true` extras (title_japanese, source,
 > duration, broadcast, background, relations, scored_by) but has **no**
 > equivalent at all for `producers`/`licensors`/`streaming`/
-> `opening_themes`/`ending_themes`/`trailer`/`favorites`/`moreinfo` (anime-only
-> to begin with)/`explicit_genres`/`external`, which are simply absent during
+> `opening_themes`/`ending_themes`/`trailer`/`favorites`/`moreinfo`/`explicit_genres`/`external`, which are simply absent during
 > that fallback (see `summarizeOfficialAnimeDetailed`/
 > `summarizeOfficialMangaDetailed` in `lib/formatOfficial.ts`). `title_synonyms`
 > IS covered during a fallback — the bare `alternative_titles` field already
