@@ -14,17 +14,18 @@ RFC alone: MAL's dead-refresh-token code is not the RFC's.
 **Unreadable response — `bad_response`** (an outage: retried? no; fallback and
 stale copy: yes)
 
-| Case                                                                                                | Outcome                                                                              |
-| --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| body is not JSON                                                                                    | `bad_response`                                                                       |
-| a field the upstream always sends is absent (`data`, a `fields=` field)                             | `bad_response` — never "empty" (`opt()` only for real omissions)                     |
-| a list with elements, none usable (one element included)                                            | `bad_response` (`responseList`, every response's own list; check:spec's floor pass)  |
-| an empty list `[]`                                                                                  | a valid empty answer                                                                 |
-| some elements malformed                                                                             | kept ones answered; drops per "Notices"                                              |
-| a nested list with every element malformed                                                          | its entry kept without it, drops noted (`lenientArray`, no floor)                    |
-| a value the input schema rejects (Tenrai changed a type, `-1` count)                                | `bad_response` — never `internal` (check:spec's edge pass)                           |
-| a token response (login or refresh) without `refresh_token` or `expires_in` (MAL always sends both) | `bad_response`; the stored pair is kept (mal.test.ts's "a token response missing …") |
-| our shaper/schema out of step                                                                       | a compile error; at runtime `internal` (spec.test.ts)                                |
+| Case                                                                                                | Outcome                                                                                                                |
+| --------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| body is not JSON                                                                                    | `bad_response`                                                                                                         |
+| a field the upstream always sends is absent (`data`, a `fields=` field)                             | `bad_response` — never "empty" (`opt()` only for real omissions)                                                       |
+| a list with elements, none usable (one element included)                                            | `bad_response` (`responseList`, every response's own list; check:spec's floor pass)                                    |
+| an empty list `[]`                                                                                  | a valid empty answer                                                                                                   |
+| an empty text `""` (the official API's missing English title or background)                         | absent, as a null is (upstream.ts `text`; formatOfficial.test.ts's "the fallback reads MAL's empty texts as absent …") |
+| some elements malformed                                                                             | kept ones answered; drops per "Notices"                                                                                |
+| a nested list with every element malformed                                                          | its entry kept without it, drops noted (`lenientArray`, no floor)                                                      |
+| a value the input schema rejects (Tenrai changed a type, `-1` count)                                | `bad_response` — never `internal` (check:spec's edge pass)                                                             |
+| a token response (login or refresh) without `refresh_token` or `expires_in` (MAL always sends both) | `bad_response`; the stored pair is kept (mal.test.ts's "a token response missing …")                                   |
+| our shaper/schema out of step                                                                       | a compile error; at runtime `internal` (spec.test.ts)                                                                  |
 
 **Notices — what the agent is told** (`notice` + `_meta`; lib/notes.ts; the
 fallback, stale and replay rows are tested in readFallback and cache tests)

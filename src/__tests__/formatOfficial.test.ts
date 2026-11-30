@@ -138,6 +138,23 @@ test("summarizeOfficialAnimeDetailed populates every field except ANIME_DETAIL_F
   assert.equal(s["broadcast"], "Fridays at 23:00 (JST)");
 });
 
+// The official API sends "" for a missing English title or background (live: 42 of 95 spring-1995
+// anime), and "other" for no fixed broadcast weekday: the fallback reads them as Tenrai does.
+test('the fallback reads MAL\'s empty texts as absent and its "other" weekday as Tenrai words it', () => {
+  const s = summarizeOfficialAnimeDetailed({
+    ...fullAnimeNode,
+    alternative_titles: { en: "", ja: "", synonyms: [] },
+    background: "",
+    main_picture: { medium: "https://img/m.jpg", large: "" },
+    broadcast: { day_of_the_week: "other", start_time: "01:00" },
+  }) as Record<string, unknown>;
+  assert.equal("title_english" in s, false);
+  assert.equal("title_japanese" in s, false);
+  assert.equal("background" in s, false);
+  assert.equal(s.image_url, "https://img/m.jpg");
+  assert.equal(s.broadcast, "Not scheduled once per week");
+});
+
 const fullMangaNode = {
   id: 1,
   title: "T",

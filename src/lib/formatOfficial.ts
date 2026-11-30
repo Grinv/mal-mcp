@@ -10,7 +10,7 @@
 // outputSchema types the Tenrai shapers build — so the compiler holds the fallback to the same
 // shape as the primary.
 import { z } from "zod";
-import { lenientArray, opt } from "./upstream.ts";
+import { count, lenientArray, opt, text } from "./upstream.ts";
 import { names, nonEmpty, score, trimSynopsis } from "./format.ts";
 import type {
   animeDetailSchema,
@@ -25,9 +25,6 @@ import type {
 type Out<S extends z.ZodType> = z.input<S>;
 type Relation = NonNullable<Out<typeof animeDetailSchema>["relations"]>[number];
 type RelationEntry = NonNullable<Relation["entries"]>[number];
-
-const str = () => opt(z.string());
-const count = () => opt(z.int().nonnegative());
 
 const OFFICIAL_ANIME_STATUS: Record<string, string> = {
   currently_airing: "Currently Airing",
@@ -114,8 +111,8 @@ export function formatOfficialRange(
   return singleDate ? from : `${from} to ?`;
 }
 
-const officialPictureSchema = z.looseObject({ medium: str(), large: str() });
-const officialNamesSchema = () => opt(lenientArray(z.looseObject({ name: str() })));
+const officialPictureSchema = z.looseObject({ medium: text(), large: text() });
+const officialNamesSchema = () => opt(lenientArray(z.looseObject({ name: text() })));
 
 function officialImageUrl(
   p: z.output<typeof officialPictureSchema> | undefined,
@@ -165,14 +162,17 @@ function formatDuration(seconds: number | undefined): string | undefined {
   return min === 0 ? `${hr} hr per ep` : `${hr} hr ${min} min per ep`;
 }
 
-const officialBroadcastSchema = z.looseObject({ day_of_the_week: str(), start_time: str() });
+const officialBroadcastSchema = z.looseObject({ day_of_the_week: text(), start_time: text() });
 
 // MAL broadcast times are always JST — matches Tenrai's own `broadcast.string` convention
 // (e.g. "Fridays at 23:00 (JST)"), so the fallback reads the same as the primary source.
 function formatBroadcast(
   b: z.output<typeof officialBroadcastSchema> | undefined,
 ): string | undefined {
-  if (!b?.day_of_the_week || !b?.start_time) return undefined;
+  if (!b?.day_of_the_week) return undefined;
+  // MAL's "other" (no fixed weekday) reads as Tenrai words it (checked live).
+  if (b.day_of_the_week === "other") return "Not scheduled once per week";
+  if (!b.start_time) return undefined;
   const day = b.day_of_the_week.charAt(0).toUpperCase() + b.day_of_the_week.slice(1);
   return `${day}s at ${b.start_time} (JST)`;
 }
@@ -181,8 +181,8 @@ const officialRelationEdgesSchema = () =>
   opt(
     lenientArray(
       z.looseObject({
-        node: opt(z.looseObject({ id: opt(z.int().positive()), title: str() })),
-        relation_type_formatted: str(),
+        node: opt(z.looseObject({ id: opt(z.int().positive()), title: text() })),
+        relation_type_formatted: text(),
       }),
     ),
   );
@@ -215,39 +215,39 @@ function groupRelations(
 // requests (officialReads.ts's ANIME_FIELDS/MANGA_FIELDS) never ask for the detail-only fields.
 const officialNodeBase = {
   id: z.int().positive(),
-  title: str(),
+  title: text(),
   // Bare `alternative_titles` (no nested-field syntax) already returns en/ja/synonyms —
   // verified live, see docs/api-references.md.
   alternative_titles: opt(
-    z.looseObject({ en: str(), ja: str(), synonyms: opt(lenientArray(z.string())) }),
+    z.looseObject({ en: text(), ja: text(), synonyms: opt(lenientArray(z.string())) }),
   ),
   main_picture: opt(officialPictureSchema),
-  start_date: str(),
-  end_date: str(),
-  synopsis: str(),
+  start_date: text(),
+  end_date: text(),
+  synopsis: text(),
   mean: opt(z.number()),
   rank: opt(z.int().positive()),
   popularity: opt(z.int().positive()),
   num_list_users: count(),
   num_scoring_users: count(),
-  media_type: str(),
-  status: str(),
+  media_type: text(),
+  status: text(),
   genres: officialNamesSchema(),
-  background: str(),
+  background: text(),
   related_anime: officialRelationEdgesSchema(),
   related_manga: officialRelationEdgesSchema(),
   // Not surfaced in the summarized output — used by officialReads.ts's #list to backstop an
   // explicit `sfw: true` client-side (ranking ignores the server-side `nsfw` param).
-  nsfw: str(),
+  nsfw: text(),
 };
 
 export const officialAnimeNodeSchema = z.looseObject({
   ...officialNodeBase,
-  start_season: opt(z.looseObject({ year: opt(z.int().min(1900).max(2100)), season: str() })),
+  start_season: opt(z.looseObject({ year: opt(z.int().min(1900).max(2100)), season: text() })),
   num_episodes: count(),
-  rating: str(),
+  rating: text(),
   studios: officialNamesSchema(),
-  source: str(),
+  source: text(),
   average_episode_duration: opt(z.number()),
   broadcast: opt(officialBroadcastSchema),
 });
@@ -344,10 +344,10 @@ export const officialMangaNodeSchema = z.looseObject({
   num_volumes: count(),
   authors: opt(
     lenientArray(
-      z.looseObject({ node: opt(z.looseObject({ first_name: str(), last_name: str() })) }),
+      z.looseObject({ node: opt(z.looseObject({ first_name: text(), last_name: text() })) }),
     ),
   ),
-  serialization: opt(lenientArray(z.looseObject({ node: opt(z.looseObject({ name: str() })) }))),
+  serialization: opt(lenientArray(z.looseObject({ node: opt(z.looseObject({ name: text() })) }))),
 });
 export type OfficialMangaNode = z.output<typeof officialMangaNodeSchema>;
 
@@ -357,7 +357,7 @@ export type OfficialMangaNode = z.output<typeof officialMangaNodeSchema>;
 // return a consistent shape regardless of which upstream answered.
 // A recommendation edge with no resolvable node id is malformed (left out — lib/upstream.ts).
 export const officialRecommendationEdgeSchema = z.looseObject({
-  node: z.looseObject({ id: z.int().positive(), title: str() }),
+  node: z.looseObject({ id: z.int().positive(), title: text() }),
   num_recommendations: count(),
 });
 export type OfficialRecommendationEdge = z.output<typeof officialRecommendationEdgeSchema>;

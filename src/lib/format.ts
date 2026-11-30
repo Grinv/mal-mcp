@@ -12,7 +12,7 @@
 // (lib/result.ts's jsonResult), so presentational choices (score 0, empty lists) are made here
 // explicitly; registerTools still checks every result against its outputSchema at runtime.
 import { z } from "zod";
-import { lenientArray, lenientDate, opt, responseList } from "./upstream.ts";
+import { count, lenientArray, lenientDate, opt, responseList, text } from "./upstream.ts";
 import type {
   animeDetailSchema,
   animeSummarySchema,
@@ -61,21 +61,19 @@ import type {
 // internal error. scripts/check-spec.ts compares these against Tenrai's OpenAPI spec (its
 // RAW_SOURCES list).
 
-const str = () => opt(z.string());
-const count = () => opt(z.int().nonnegative());
 const year = () => opt(z.int().min(1900).max(2100));
 /** A MAL id the output requires: an entry without one is malformed (it exists to be chained into
  *  another tool — see characterEntrySchema's comment in format.schemas.ts). */
 const id = () => z.int().positive();
 
 // A {name} reference (genre, studio, author, …); names() reads just the name.
-const refs = () => opt(lenientArray(z.looseObject({ name: str() })));
+const refs = () => opt(lenientArray(z.looseObject({ name: text() })));
 
-const rawLinkSchema = z.looseObject({ name: str(), url: str() });
+const rawLinkSchema = z.looseObject({ name: text(), url: text() });
 const links = () => opt(lenientArray(rawLinkSchema));
 
 const rawImagesSchema = z.looseObject({
-  jpg: opt(z.looseObject({ image_url: str(), large_image_url: str() })),
+  jpg: opt(z.looseObject({ image_url: text(), large_image_url: text() })),
 });
 type RawImages = z.output<typeof rawImagesSchema>;
 
@@ -84,48 +82,48 @@ type RawImages = z.output<typeof rawImagesSchema>;
 // entry is skipped by relationEntries(), not counted as malformed.
 const rawRelationRefSchema = z.looseObject({
   mal_id: opt(id()),
-  type: str(),
-  name: str(),
-  url: str(),
-  media_type: str(),
+  type: text(),
+  name: text(),
+  url: text(),
+  media_type: text(),
 });
 type RelationRef = z.output<typeof rawRelationRefSchema>;
 const relations = () =>
   opt(
     lenientArray(
-      z.looseObject({ relation: str(), entry: opt(lenientArray(rawRelationRefSchema)) }),
+      z.looseObject({ relation: text(), entry: opt(lenientArray(rawRelationRefSchema)) }),
     ),
   );
 
-const dateRange = () => opt(z.looseObject({ string: str() }));
+const dateRange = () => opt(z.looseObject({ string: text() }));
 
 // Fields Tenrai returns for both anime and manga entries alike. A list endpoint (search, top,
 // season, schedule) is read with only what the list-mode summary emits, so a malformed
 // detail-only field can't cost a list its entry; /full adds the detail fields.
 const rawEntryBase = {
   mal_id: id(),
-  url: str(),
-  title: str(),
-  title_english: str(),
-  type: str(),
-  status: str(),
+  url: text(),
+  title: text(),
+  title_english: text(),
+  type: text(),
+  status: text(),
   score: opt(z.number()),
   rank: opt(z.int().positive()),
   popularity: opt(z.int().positive()),
   members: count(),
-  synopsis: str(),
+  synopsis: text(),
   images: opt(rawImagesSchema),
   genres: refs(),
   themes: refs(),
   demographics: refs(),
 };
 const rawEntryDetail = {
-  title_japanese: str(),
+  title_japanese: text(),
   scored_by: count(),
   favorites: count(),
-  background: str(),
+  background: text(),
   // Free-text editor note; Tenrai's 1.0.19 spec added it to /manga/{id}/full too.
-  moreinfo: str(),
+  moreinfo: text(),
   explicit_genres: refs(),
   title_synonyms: opt(lenientArray(z.string())),
   external: links(),
@@ -137,19 +135,19 @@ export const rawAnimeSchema = z.looseObject({
   episodes: count(),
   airing: opt(z.boolean()),
   aired: dateRange(),
-  season: str(),
+  season: text(),
   year: year(),
-  rating: str(),
-  broadcast: opt(z.looseObject({ string: str() })),
+  rating: text(),
+  broadcast: opt(z.looseObject({ string: text() })),
   studios: refs(),
 });
 export type RawAnime = z.output<typeof rawAnimeSchema>;
 
 export const rawAnimeFullSchema = rawAnimeSchema.extend({
   ...rawEntryDetail,
-  source: str(),
-  duration: str(),
-  trailer: opt(z.looseObject({ url: str(), embed_url: str() })),
+  source: text(),
+  duration: text(),
+  trailer: opt(z.looseObject({ url: text(), embed_url: text() })),
   theme: opt(
     z.looseObject({
       openings: opt(lenientArray(z.string())),
@@ -385,11 +383,11 @@ export function pageInfo(p: RawPagination | undefined): Out<typeof pageSchema> {
 // delegates the shaping here, so all raw→trim logic lives in one place.
 
 export const rawCharacterSchema = z.looseObject({
-  character: z.looseObject({ mal_id: id(), name: str(), url: str() }),
-  role: str(),
+  character: z.looseObject({ mal_id: id(), name: text(), url: text() }),
+  role: text(),
   favorites: count(),
   voice_actors: opt(
-    lenientArray(z.looseObject({ language: str(), person: opt(z.looseObject({ name: str() })) })),
+    lenientArray(z.looseObject({ language: text(), person: opt(z.looseObject({ name: text() })) })),
   ),
 });
 export type RawCharacter = z.output<typeof rawCharacterSchema>;
@@ -421,7 +419,7 @@ export function summarizeCharacters(
 export const RECOMMENDATION_CAP = 25;
 
 export const rawRecommendationSchema = z.looseObject({
-  entry: z.looseObject({ mal_id: id(), title: str(), url: str() }),
+  entry: z.looseObject({ mal_id: id(), title: text(), url: text() }),
   votes: count(),
 });
 export type RawRecommendation = z.output<typeof rawRecommendationSchema>;
@@ -451,12 +449,12 @@ export function summarizeRecommendations(
 export const rawRecentRecommendationSchema = z.looseObject({
   entry: opt(
     z.array(
-      z.looseObject({ mal_id: id(), title: str(), url: str(), images: opt(rawImagesSchema) }),
+      z.looseObject({ mal_id: id(), title: text(), url: text(), images: opt(rawImagesSchema) }),
     ),
   ),
-  content: str(),
+  content: text(),
   date: lenientDate(),
-  user: opt(z.looseObject({ username: str() })),
+  user: opt(z.looseObject({ username: text() })),
 });
 export type RawRecentRecommendation = z.output<typeof rawRecentRecommendationSchema>;
 
@@ -483,13 +481,13 @@ export function summarizeRecentRecommendations(
 }
 
 export const rawReviewSchema = z.looseObject({
-  user: opt(z.looseObject({ username: str() })),
+  user: opt(z.looseObject({ username: text() })),
   // MAL review scores are always a whole 1-10 star rating (unlike an entry's decimal average).
   score: opt(z.int().min(1).max(10)),
   tags: opt(lenientArray(z.string())),
   date: lenientDate(),
-  review: str(),
-  url: str(),
+  review: text(),
+  url: text(),
   is_spoiler: opt(z.boolean()),
   is_preliminary: opt(z.boolean()),
   // Tenrai names this field differently per media type: anime reviews carry
@@ -527,14 +525,14 @@ export function summarizeReviews(
 
 export const rawEpisodeSchema = z.looseObject({
   mal_id: opt(id()),
-  title: str(),
-  title_japanese: str(),
+  title: text(),
+  title_japanese: text(),
   aired: lenientDate(),
   score: opt(z.number()),
   filler: opt(z.boolean()),
   recap: opt(z.boolean()),
   duration: count(),
-  synopsis: str(),
+  synopsis: text(),
   replies: count(),
   // Every episode's `images.jpg.image_url` comes back null — read as absent (lib/upstream.ts).
   images: opt(rawImagesSchema),
@@ -567,9 +565,9 @@ export function summarizeEpisodes(
 
 export const rawGenreSchema = z.looseObject({
   mal_id: id(),
-  name: str(),
+  name: text(),
   count: count(),
-  url: str(),
+  url: text(),
 });
 export type RawGenre = z.output<typeof rawGenreSchema>;
 
@@ -587,27 +585,27 @@ export function summarizeGenres(data: RawGenre[]): Out<typeof genresSchema> {
 // ---- Characters & people (entity lookups + search) ----
 
 // A credit's reference to an entry, which the credit exists to chain into: no mal_id, no credit.
-const rawTitleRef = () => z.looseObject({ mal_id: id(), title: str() });
+const rawTitleRef = () => z.looseObject({ mal_id: id(), title: text() });
 
 // Search/top lists; /full adds the appearances and voice actors.
 export const rawCharacterEntitySchema = z.looseObject({
   mal_id: id(),
-  url: str(),
+  url: text(),
   images: opt(rawImagesSchema),
-  name: str(),
-  name_kanji: str(),
+  name: text(),
+  name_kanji: text(),
   nicknames: opt(lenientArray(z.string())),
   favorites: count(),
-  about: str(),
+  about: text(),
 });
 export type RawCharacterEntity = z.output<typeof rawCharacterEntitySchema>;
 
 export const rawCharacterFullSchema = rawCharacterEntitySchema.extend({
-  anime: opt(lenientArray(z.looseObject({ role: str(), anime: rawTitleRef() }))),
-  manga: opt(lenientArray(z.looseObject({ role: str(), manga: rawTitleRef() }))),
+  anime: opt(lenientArray(z.looseObject({ role: text(), anime: rawTitleRef() }))),
+  manga: opt(lenientArray(z.looseObject({ role: text(), manga: rawTitleRef() }))),
   voices: opt(
     lenientArray(
-      z.looseObject({ language: str(), person: z.looseObject({ mal_id: id(), name: str() }) }),
+      z.looseObject({ language: text(), person: z.looseObject({ mal_id: id(), name: text() }) }),
     ),
   ),
 });
@@ -660,15 +658,15 @@ export function summarizeCharacterFull(c: RawCharacterFull): Out<typeof characte
 
 export const rawPersonEntitySchema = z.looseObject({
   mal_id: id(),
-  url: str(),
+  url: text(),
   images: opt(rawImagesSchema),
-  name: str(),
-  given_name: str(),
-  family_name: str(),
+  name: text(),
+  given_name: text(),
+  family_name: text(),
   alternate_names: opt(lenientArray(z.string())),
-  birthday: str(),
+  birthday: text(),
   favorites: count(),
-  about: str(),
+  about: text(),
 });
 export type RawPersonEntity = z.output<typeof rawPersonEntitySchema>;
 
@@ -685,14 +683,14 @@ const VOICE_ROLE_CAP = 50;
 // shortcut: a malformed credit past STAFF_CREDIT_CAP is still noted as a drop (the cap depends on
 // full_credits, so the window can't be fixed here); only people with 200+ credits can see it.
 export const rawPersonFullSchema = rawPersonEntitySchema.extend({
-  anime: opt(lenientArray(z.looseObject({ position: str(), anime: rawTitleRef() }))),
-  manga: opt(lenientArray(z.looseObject({ position: str(), manga: rawTitleRef() }))),
+  anime: opt(lenientArray(z.looseObject({ position: text(), anime: rawTitleRef() }))),
+  manga: opt(lenientArray(z.looseObject({ position: text(), manga: rawTitleRef() }))),
   voices: opt(
     lenientArray(
       z.looseObject({
-        role: str(),
-        anime: opt(z.looseObject({ title: str() })),
-        character: opt(z.looseObject({ name: str() })),
+        role: text(),
+        anime: opt(z.looseObject({ title: text() })),
+        character: opt(z.looseObject({ name: text() })),
       }),
       { shown: VOICE_ROLE_CAP },
     ),
@@ -759,7 +757,7 @@ export function summarizePersonFull(
 }
 
 export const rawStaffSchema = z.looseObject({
-  person: z.looseObject({ mal_id: id(), name: str(), url: str() }),
+  person: z.looseObject({ mal_id: id(), name: text(), url: text() }),
   positions: opt(lenientArray(z.string())),
 });
 export type RawStaff = z.output<typeof rawStaffSchema>;
@@ -823,8 +821,8 @@ export function summarizeStatistics(s: RawStatistics): Out<typeof statisticsSche
 // ---- Producers (studios) ----
 export const rawProducerSchema = z.looseObject({
   mal_id: id(),
-  url: str(),
-  titles: opt(lenientArray(z.looseObject({ type: str(), title: str() }))),
+  url: text(),
+  titles: opt(lenientArray(z.looseObject({ type: text(), title: text() }))),
   images: opt(rawImagesSchema),
   favorites: count(),
   established: lenientDate(),
@@ -833,7 +831,7 @@ export const rawProducerSchema = z.looseObject({
 export type RawProducer = z.output<typeof rawProducerSchema>;
 
 // Only /producers/{id}/full has these, not the /producers list endpoint.
-export const rawProducerFullSchema = rawProducerSchema.extend({ about: str(), external: links() });
+export const rawProducerFullSchema = rawProducerSchema.extend({ about: text(), external: links() });
 export type RawProducerFull = z.output<typeof rawProducerFullSchema>;
 
 export function summarizeProducer(p: RawProducer): Out<typeof producerSchema> {
@@ -859,8 +857,8 @@ export function summarizeProducerFull(p: RawProducerFull): Out<typeof producerDe
 // ---- Magazines (manga serialization publishers) ----
 export const rawMagazineSchema = z.looseObject({
   mal_id: id(),
-  name: str(),
-  url: str(),
+  name: text(),
+  url: text(),
   count: count(),
 });
 export type RawMagazine = z.output<typeof rawMagazineSchema>;
@@ -871,35 +869,35 @@ export function summarizeMagazine(m: RawMagazine): Out<typeof magazineSchema> {
 
 // ---- Anime videos (promos, episode previews, music videos) ----
 const rawVideoClipSchema = z.looseObject({
-  url: str(),
-  embed_url: str(),
-  images: opt(z.looseObject({ image_url: str(), large_image_url: str() })),
+  url: text(),
+  embed_url: text(),
+  images: opt(z.looseObject({ image_url: text(), large_image_url: text() })),
   views: count(),
   likes: count(),
   // Extended YouTube metadata (Tenrai 1.0.12). `dislikes`, `privacy_status`, `embeddable` and
   // `region_restriction` are also returned but deliberately not surfaced: dislikes are no longer
   // meaningful since YouTube stopped publishing them, and the rest describe playback policy
   // rather than the video, which is not something an agent answering about an anime needs.
-  duration: str(),
-  published_at: str(),
+  duration: text(),
+  published_at: text(),
   comment_count: count(),
 });
 type RawVideoClip = z.output<typeof rawVideoClipSchema>;
 
 export const rawAnimeVideosSchema = z.looseObject({
-  promo: opt(lenientArray(z.looseObject({ title: str(), trailer: opt(rawVideoClipSchema) }))),
+  promo: opt(lenientArray(z.looseObject({ title: text(), trailer: opt(rawVideoClipSchema) }))),
   episodes: opt(
     lenientArray(
       z.looseObject({
         mal_id: opt(id()),
-        title: str(),
-        episode: str(),
-        url: str(),
+        title: text(),
+        episode: text(),
+        url: text(),
         images: opt(rawImagesSchema),
       }),
     ),
   ),
-  music_videos: opt(lenientArray(z.looseObject({ title: str(), video: opt(rawVideoClipSchema) }))),
+  music_videos: opt(lenientArray(z.looseObject({ title: text(), video: opt(rawVideoClipSchema) }))),
 });
 export type RawAnimeVideos = z.output<typeof rawAnimeVideosSchema>;
 
@@ -953,12 +951,12 @@ export function summarizeSeasonsList(data: RawSeasonEntry[]): Out<typeof seasons
 
 export const rawNewsItemSchema = z.looseObject({
   mal_id: opt(id()),
-  url: str(),
-  title: str(),
+  url: text(),
+  title: text(),
   date: lenientDate(),
-  author_username: str(),
+  author_username: text(),
   comments: count(),
-  excerpt: str(),
+  excerpt: text(),
 });
 export type RawNewsItem = z.output<typeof rawNewsItemSchema>;
 
@@ -978,18 +976,18 @@ export function summarizeNewsItem(n: RawNewsItem): Out<typeof newsItemSchema> {
 
 export const rawStackSchema = z.looseObject({
   mal_id: id(),
-  url: str(),
-  stack_type: str(),
-  title: str(),
-  description: str(),
-  author_username: str(),
-  author_url: str(),
+  url: text(),
+  stack_type: text(),
+  title: text(),
+  description: text(),
+  author_username: text(),
+  author_url: text(),
   is_official: opt(z.boolean()),
   is_challenge: opt(z.boolean()),
   is_spoiler: opt(z.boolean()),
   restack_count: count(),
   entry_count: count(),
-  created_at: str(),
+  created_at: text(),
 });
 export type RawStack = z.output<typeof rawStackSchema>;
 
@@ -1000,16 +998,16 @@ export const rawStackFullSchema = rawStackSchema.extend({
     z.looseObject({
       mal_id: id(),
       position: opt(z.int().positive()),
-      title: str(),
-      title_english: str(),
-      type: str(),
+      title: text(),
+      title_english: text(),
+      type: text(),
       episodes: count(),
       aired_from_year: year(),
       volumes: count(),
       published_from_year: year(),
       author_score: opt(z.number()),
-      note: str(),
-      url: str(),
+      note: text(),
+      url: text(),
       images: opt(rawImagesSchema),
     }),
   ),

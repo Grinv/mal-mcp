@@ -4,6 +4,9 @@
 // - an explicit null reads as absent (`opt`): Tenrai sends null for missing values, e.g. every
 //   episode's `images.jpg.image_url`, and a null reaching a shaper once emptied
 //   get_anime_episodes;
+// - an empty text reads as absent too (`text`): the official API sends "" for a missing English
+//   title or background (live: 42 of 95 spring-1995 anime), where Tenrai sends null — so both
+//   upstreams' answers have the same shape;
 // - a malformed list element is left out and noted (`lenientArray`), so one bad entry doesn't
 //   cost the agent the other 24 — and the result says it is incomplete;
 // - a cosmetic date that doesn't parse reads as absent (`lenientDate`) instead of costing its
@@ -20,6 +23,16 @@ export function opt<T extends z.ZodType>(schema: T) {
     .nullish()
     .transform((v) => v ?? undefined)
     .optional();
+}
+
+/** An optional upstream text; null or "" reads as absent. */
+export function text() {
+  return opt(z.string().transform((s) => s || undefined));
+}
+
+/** An optional upstream count (never negative). */
+export function count() {
+  return opt(z.int().nonnegative());
 }
 
 interface LenientOptions {
