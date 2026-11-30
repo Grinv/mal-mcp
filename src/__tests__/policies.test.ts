@@ -246,7 +246,7 @@ test(
     );
     await assert.rejects(() => client.getMyUserInfo());
     const log = logger.lines.join("\n");
-    assert.match(log, new RegExp(`could not clear ${storePath}`));
+    assert.match(log, new RegExp(`could not clear ${storePath}.*a restart may send it again`));
     assert.doesNotMatch(log, /; cleared /);
   },
 );

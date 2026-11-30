@@ -1095,7 +1095,7 @@ describe("token store shared by several server processes", () => {
   });
 
   // Every process sharing a file another process emptied (its dead verdict) reaches its own
-  // verdict too: the log says the file was cleared, not that it holds another pair.
+  // verdict too, and its log says the file was cleared.
   test("a dead verdict over a file another process emptied logs it as cleared", async (t) => {
     const storePath = tempStorePath("dead-emptied");
     rmSync(storePath, { force: true });

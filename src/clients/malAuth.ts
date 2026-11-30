@@ -316,8 +316,7 @@ export class MalAuthManager {
     // account. The newer save wins (#sync) and answers this call, as an in-process login does:
     // saving ours over it would undo that login for every process. Optimistic, not atomic (fs
     // has no compare-and-swap, Node no cross-process lock); the window is this read to the save.
-    const stored = this.#store?.load();
-    if (this.#sync(stored)) {
+    if (this.#syncStore()) {
       this.#logger.info(
         "another server process saved a MyAnimeList token pair during this refresh (its refresh, " +
           "or a new login); using that one",
@@ -346,8 +345,7 @@ export class MalAuthManager {
     // revoke a used one; MAL doesn't today, checked live, but nothing promises it); and one
     // using the right Client ID may have logged in since. A pair saved meanwhile is the newer save
     // (#sync): carry on with it.
-    const stored = this.#store?.load();
-    if (this.#sync(stored)) return this.#state.accessToken;
+    if (this.#syncStore()) return this.#state.accessToken;
     if (refused === "other_client") {
       this.#logger.warn(
         `MyAnimeList refused the refresh token for this MAL_CLIENT_ID: ${err.message}`,
@@ -355,14 +353,15 @@ export class MalAuthManager {
       throw withHint(err, "refresh_token_other_client");
     }
     // Drop the dead token so the next personal-list call fails fast with the same advice instead
-    // of replaying this exchange against MAL every time (nothing re-supplies it, not even a
-    // restart: the emptied store owns the tokens, see the constructor). Logged: it ends the login.
+    // of replaying this exchange against MAL every time. Once the file is emptied a restart
+    // doesn't re-supply it either (the emptied store owns the tokens, see the constructor); if it
+    // couldn't be, the log says a restart may. Logged: it ends the login.
     this.#state = NO_TOKENS;
     const failure = this.#persist();
     const where = !this.#store
       ? ""
       : failure
-        ? `; could not clear ${this.#store.path} (${failure})`
+        ? `; could not clear ${this.#store.path} (${failure}), so a restart may send it again`
         : `; cleared ${this.#store.path}`;
     this.#logger.warn(
       `MyAnimeList rejected the refresh token (${err.message})${where}. Run login_mal.`,
