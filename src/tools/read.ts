@@ -591,7 +591,8 @@ export function registerReadTools(server: McpServer, tenrai: TenraiClient, logge
       name: "get_anime_episodes",
       title: "Get anime episodes",
       description:
-        "List an anime's episodes (by mal_id) with titles, air dates and filler/recap flags; " +
+        "List an anime's episodes (by mal_id) with titles (English, Japanese, romaji as `title_romanji`), " +
+        "air dates and filler/recap flags; " +
         "`filler`/`recap` filter on those flags (e.g. a watch order that skips filler). " +
         "Paginated (~100 per page); use `page` for long-running series. Get the mal_id from search_anime.",
       inputSchema: z.strictObject({

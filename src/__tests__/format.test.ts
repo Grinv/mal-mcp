@@ -471,6 +471,18 @@ test("summarizeEpisodes maps fields and attaches pagination", () => {
   assert.equal(r.page["has_next_page"], true);
 });
 
+test("summarizeEpisodes passes the romaji title through, and leaves it out when null", () => {
+  const r = summarizeEpisodes(
+    [
+      { mal_id: 1, title: "Castaway", title_japanese: "漂流者", title_romanji: "Hyouryuusha" },
+      { mal_id: 2, title: "The Planet of Origin", title_romanji: null },
+    ],
+    undefined,
+  );
+  assert.equal(r.episodes[0]!.title_romanji, "Hyouryuusha");
+  assert.equal("title_romanji" in r.episodes[1]!, false);
+});
+
 test("summarizeEpisodes drops a malformed entry instead of failing the whole list", () => {
   const r = summarizeEpisodes(
     [

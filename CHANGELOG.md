@@ -6,6 +6,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Return the romaji episode title (`title_romanji`) from `get_anime_episodes`.
+
 ## [0.12.0] - 2026-11-30
 
 ### Changed
