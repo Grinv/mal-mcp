@@ -250,6 +250,8 @@ export const episodeEntrySchema = z.strictObject({
   mal_id: z.int().positive().optional(),
   title: z.string().optional(),
   title_japanese: z.string().optional(),
+  // Romaji title, under Tenrai's own (misspelled) field name.
+  title_romanji: z.string().optional(),
   duration: z.int().nonnegative().optional(),
   synopsis: z.string().optional(),
   // Forum reply count (Tenrai 1.0.10) — a rough proxy for how much an episode was talked about.
